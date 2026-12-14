@@ -14,6 +14,14 @@ using WuwatappoNative.Assets;
 
 namespace WuwatappoNative.Core;
 
+internal enum LeaderboardEnrollmentState
+{
+    Unknown,
+    None,
+    Active,
+    Hidden,
+}
+
 /// <summary>
 /// 社区排行榜客户端：匿名 HTTP、双 UID 身份、月度开箱账本、频控与本地缓存。
 /// 默认使用 tappoHang 自建服务；服务器不可达时降级为本地统计。
@@ -87,8 +95,9 @@ internal sealed class LeaderboardService : IDisposable
     }
 
     /// <summary>
-    /// 登录后自动恢复排行榜授权：只有“本地没有明确同意/拒绝 + 该身份已有排行榜 token +
-    /// 公开榜单返回了自己的数据”才自动视为同意；任何不确定情况都保持原样。
+    /// 登录后自动恢复排行榜授权：优先询问 /v1/me/status，服务端记录该身份已参与时直接恢复；
+    /// 旧服务端没有该接口时，退回“本地已有 token + 公开榜单出现自己”的推断。
+    /// 已明确同意/拒绝时绝不自动改写。
     /// </summary>
     internal async Task<bool> TryInferConsentAsync(CancellationToken cancellationToken = default)
     {
@@ -97,14 +106,52 @@ internal sealed class LeaderboardService : IDisposable
         if (!identity.CanParticipate) return false;
         // declined 与 accepted 都尊重用户原选择，绝不自动改写。
         if (!string.IsNullOrEmpty(EffectiveConsent)) return false;
-        var account = LeaderboardStore.LoadAccount(identity.Key);
-        if (string.IsNullOrEmpty(account.Token)) return false;
         long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         if (string.Equals(_consentProbeKey, identity.Key, StringComparison.Ordinal)
             && nowMs - _consentProbeAtMs < 10 * 60 * 1000L)
             return false;
         _consentProbeKey = identity.Key;
         _consentProbeAtMs = nowMs;
+
+        try
+        {
+            var probe = await ProbeEnrollmentAsync(identity, cancellationToken);
+            if (probe == LeaderboardEnrollmentState.Active)
+            {
+                _cfg.LeaderboardConsent = LeaderboardPolicy.AcceptedConsent;
+                _cfg.LeaderboardConsentScope = identity.Key;
+                _cfg.LeaderboardPaused = false;
+                _cfg.LeaderboardPausedScope = identity.Key;
+                ConfigStore.Save(_cfg);
+                Log.Info("排行榜授权已按服务端状态自动恢复 key=" + identity.Key, "leaderboard");
+                // 立即补一次同步：领取/恢复 token，并把服务端已有数据带回页面。
+                await SyncAsync(force: false, board: "luck",
+                    includeLocalInResult: false, cancellationToken: cancellationToken);
+                return true;
+            }
+            if (probe == LeaderboardEnrollmentState.Hidden)
+            {
+                _cfg.LeaderboardConsent = LeaderboardPolicy.DeclinedConsent;
+                _cfg.LeaderboardConsentScope = identity.Key;
+                _cfg.LeaderboardPaused = false;
+                _cfg.LeaderboardPausedScope = identity.Key;
+                ConfigStore.Save(_cfg);
+                var hiddenAccount = LeaderboardStore.LoadAccount(identity.Key);
+                hiddenAccount.Rejoin = true;
+                LeaderboardStore.SaveAccount(hiddenAccount);
+                Log.Info("排行榜条目已在服务端隐藏，等待用户重新启用 key=" + identity.Key, "leaderboard");
+                return true;
+            }
+            if (probe == LeaderboardEnrollmentState.None) return false;
+        }
+        catch (Exception ex)
+        {
+            Log.Debug("排行榜状态查询失败 " + ex.GetType().Name, "leaderboard");
+        }
+
+        // 兼容旧服务端：只有该身份已有排行榜 token 时，才用公开榜单的 self 推断。
+        var account = LeaderboardStore.LoadAccount(identity.Key);
+        if (string.IsNullOrEmpty(account.Token)) return false;
         try
         {
             await EnsureServerConfigAsync(identity, cancellationToken);
@@ -135,6 +182,47 @@ internal sealed class LeaderboardService : IDisposable
             Log.Debug("排行榜授权推断失败 " + ex.GetType().Name, "leaderboard");
             return false;
         }
+    }
+
+    /// <summary>
+    /// 查询服务端是否已记录该身份参与排行榜。用于换机/重装/重新登录后的授权恢复。
+    /// 旧服务端未实现该接口时返回 Unknown，调用方回退到 token + 公开榜单推断。
+    /// </summary>
+    async Task<LeaderboardEnrollmentState> ProbeEnrollmentAsync(
+        LeaderboardIdentity identity, CancellationToken cancellationToken)
+    {
+        var payload = new JsonObject
+        {
+            ["schema"] = 1,
+            ["region"] = identity.Region,
+            ["tappoUserId"] = identity.TappoUserId,
+            ["gameUid"] = identity.GameUid,
+            ["clientVersion"] = ClientVersion(),
+            ["nonce"] = Guid.NewGuid().ToString("N"),
+        };
+        using var request = new HttpRequestMessage(HttpMethod.Post, Resolve("v1/me/status"))
+        {
+            Content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json"),
+        };
+        MarkClientSchema(request);
+        var account = LeaderboardStore.LoadAccount(identity.Key);
+        if (!string.IsNullOrEmpty(account.Token))
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", account.Token);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
+            return LeaderboardEnrollmentState.Unknown;
+        if (!response.IsSuccessStatusCode) return LeaderboardEnrollmentState.Unknown;
+        string body = await response.Content.ReadAsStringAsync(cancellationToken);
+        if (JsonNode.Parse(body) is not JsonObject obj || !AcceptsSchema(obj["schema"]))
+            return LeaderboardEnrollmentState.Unknown;
+        string state = ReadString(obj["state"]).Trim().ToLowerInvariant();
+        return state switch
+        {
+            "active" => LeaderboardEnrollmentState.Active,
+            "hidden" => LeaderboardEnrollmentState.Hidden,
+            "none" => LeaderboardEnrollmentState.None,
+            _ => LeaderboardEnrollmentState.Unknown,
+        };
     }
 
     async Task<LeaderboardCollectionSnapshot> LoadCollectionAsync(
@@ -371,7 +459,8 @@ internal sealed class LeaderboardService : IDisposable
             {
                 var snapshot = await LoadCollectionAsync(identity, force: true, cancellationToken);
                 var events = AcquisitionLedgerStore.Events(identity, season, resetMs);
-                var payload = BuildSyncPayload(identity, season, snapshot, events, rejoin: force);
+                // 退出后重新启用：请求服务端取消隐藏，并恢复该身份历史数据。
+                var payload = BuildSyncPayload(identity, season, snapshot, events, rejoin: account.Rejoin);
                 string payloadJson = payload.ToJsonString();
                 HttpResponseMessage response = null;
                 JsonObject obj = null;
@@ -414,6 +503,7 @@ internal sealed class LeaderboardService : IDisposable
                     account.LastSyncMs = nowMs;
                     account.Failures = 0;
                     account.Pending = false;
+                    account.Rejoin = false;
                     account.Risk = ReadString(obj["risk"]);
                     if (account.AcceptedDay != now.ToString("yyyy-MM-dd"))
                     {
@@ -489,7 +579,15 @@ internal sealed class LeaderboardService : IDisposable
                 Log.Warn("排行榜退出请求失败 " + ex.GetType().Name + ": " + ex.Message, "leaderboard");
             }
         }
-        LeaderboardStore.ClearAccount(identity.Key);
+        // 退出时保留排行榜 token：服务端 withdraw 只隐藏条目、不吊销设备 token。
+        // 用户重新启用时可以直接用原 token 恢复，避免再走 token 恢复冷却/限流。
+        var existing = LeaderboardStore.LoadAccount(identity.Key);
+        LeaderboardStore.SaveAccount(new LeaderboardAccountState
+        {
+            Key = identity.Key,
+            Token = existing.Token,
+            Rejoin = true,
+        });
         LeaderboardStore.ClearBoards(identity.Region);
         AcquisitionLedgerStore.Clear(identity);
         _collectionCache = null;
@@ -538,6 +636,7 @@ internal sealed class LeaderboardService : IDisposable
             ["totalClickConsume"] = _totalConsume(),
             ["clientVersion"] = ClientVersion(),
             ["clientSchema"] = LeaderboardPolicy.ClientSchemaVersion,
+            ["consentVersion"] = LeaderboardPolicy.ConsentVersion,
             ["nonce"] = Guid.NewGuid().ToString("N"),
             ["luck"] = new JsonObject
             {
@@ -600,19 +699,41 @@ internal sealed class LeaderboardService : IDisposable
     void SaveBoardFromSync(JsonObject response, LeaderboardIdentity identity, string season)
     {
         if (response["boards"] is not JsonObject boards) return;
+        var rootSelf = response["self"] as JsonObject;
         foreach (var pair in boards)
         {
             if (pair.Value is not JsonObject board) continue;
             string name = NormalizeBoard(pair.Key);
+            // 同步响应把本人数据放在顶层 self，榜单对象里可能没有 self；
+            // 不合并的话，同步成功后页面仍会显示“未知排名”。
+            var payload = (JsonObject)board.DeepClone();
+            if (payload["schema"] == null && response["schema"] is JsonNode schema)
+                payload["schema"] = schema.DeepClone();
+            if (rootSelf != null && payload["self"] == null)
+            {
+                var self = (JsonObject)rootSelf.DeepClone();
+                if (name == "luck")
+                {
+                    if (self["score"] == null && self["luckScore"] is JsonNode luckScore)
+                        self["score"] = luckScore.DeepClone();
+                    if (self["luckIndex"] == null && self["luckScore"] is JsonNode luckIndex)
+                        self["luckIndex"] = luckIndex.DeepClone();
+                }
+                else if (self["score"] == null && self["collectionPercent"] is JsonNode collectionPercent)
+                {
+                    self["score"] = collectionPercent.DeepClone();
+                }
+                payload["self"] = self;
+            }
             var cache = new LeaderboardBoardCache
             {
                 Key = BoardKey(identity.Region, name, season),
                 Board = name,
                 Region = identity.Region,
                 Season = season,
-                Etag = ReadString(board["etag"]),
+                Etag = ReadString(payload["etag"]),
                 FetchedAtMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-                Payload = board.ToJsonString(),
+                Payload = payload.ToJsonString(),
             };
             LeaderboardStore.SaveBoard(cache);
         }

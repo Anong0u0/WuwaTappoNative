@@ -109,6 +109,8 @@ public sealed class App : ApplicationContext
 
     public App()
     {
+        // 旧配置升级与全新安装要区分：旧用户首次升级到带 Star 提示的版本应立即看到一次。
+        bool existingInstall = System.IO.File.Exists(Paths.ConfigFile);
         Cfg = ConfigStore.Load();
         // 原生托盘/右键菜单/键盘文案跟随界面语言；字典缺失时自动回退中文。
         Localization.SetLocale(Cfg.Locale);
@@ -118,6 +120,9 @@ public sealed class App : ApplicationContext
         ThemeBackgroundStore.MigrateLegacyDirectory();
         // 旧版把背景图 data URL 直接存进 config；先落成文件并把配置改成文件名索引。
         ThemeBackgroundStore.MigrateLegacy(Cfg);
+        // 安装器完成页的选择优先于旧配置；标记只消费一次，之后仍以设置为准。
+        Cfg.LaunchAtLogin = AutoStart.ConsumeInstallerChoice(Cfg.LaunchAtLogin);
+        StarPromptPolicy.Bootstrap(Cfg, existingInstall, DateTime.Now);
         ConfigStore.Save(Cfg);
         _serverChanAccountKey = ServerChanStore.KeyFor(Cfg.ServerRegion, Cfg.Cuid);
         _serverChanAccountRegion = Cfg.ServerRegion;

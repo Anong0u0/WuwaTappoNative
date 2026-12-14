@@ -96,6 +96,27 @@ public static class AutoStart
     public static bool Sync(bool savedEnabled, bool runAsAdmin = false)
         => Apply(savedEnabled, runAsAdmin);
 
+    /// <summary>
+    /// 读取安装器完成页写入的一次性自启选择并删除标记。
+    /// 安装器默认开启自启，但首次运行还没有 config.json；不先消费该标记的话，
+    /// 配置里的默认 false 会立刻把安装器刚写入的 Run 项清掉。
+    /// </summary>
+    public static bool ConsumeInstallerChoice(bool fallback)
+    {
+        try
+        {
+            string path = Paths.InstallerOptionsFile;
+            if (!File.Exists(path)) return fallback;
+            string value = File.ReadAllText(path).Trim();
+            try { File.Delete(path); }
+            catch (Exception ex) { Log.Write("删除安装器自启标记失败 " + ex.Message); }
+            if (value == "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase)) return true;
+            if (value == "0" || value.Equals("false", StringComparison.OrdinalIgnoreCase)) return false;
+        }
+        catch (Exception ex) { Log.Write("读取安装器自启标记失败 " + ex.Message); }
+        return fallback;
+    }
+
     static bool CreateHighestTask()
     {
         string exe = ExecutablePath;

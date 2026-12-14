@@ -677,6 +677,7 @@ public sealed class PanelWindow : Form
         room = _app.RoomState(),
         disclaimerShown = _app.Cfg.DisclaimerShown,
         uacPromptShown = _app.Cfg.UacPromptShown,
+        starPromptDue = StarPromptPolicy.IsDue(_app.Cfg),
         leaderboard = _app.Leaderboard.BootPayload(),
         serverchan = _app.ServerChan.BootPayload(),
         update = _updateInfo,
@@ -695,6 +696,7 @@ public sealed class PanelWindow : Form
         {
             scale = _app.Cfg.Scale,
             opacity = _app.Cfg.Opacity,
+            newbieGuideShown = _app.Cfg.NewbieGuideShown,
             remoteScale = _app.Cfg.RemoteScale,
             remoteFollowMain = _app.Cfg.RemoteFollowMainScale,
             remoteOpacity = _app.Cfg.RemoteOpacity,
@@ -725,6 +727,7 @@ public sealed class PanelWindow : Form
             alignPetsToGrid = _app.Cfg.AlignPetsToGrid,
             mainAlignToGrid = _app.Cfg.MainAlignToGrid,
             gridAlignRight = _app.Cfg.GridAlignRight,
+            gridAutoFill = _app.Cfg.GridAutoFill,
             gridSpacing = _app.Cfg.GridSpacing,
             catLayout = _app.Cfg.CatLayout,
             petScreen = _app.Cfg.PetScreen,
@@ -968,6 +971,22 @@ public sealed class PanelWindow : Form
                 if (!_app.Cfg.DisclaimerShown)
                 {
                     _app.Cfg.DisclaimerShown = true;
+                    ConfigStore.Save(_app.Cfg);
+                }
+                return true;
+
+            case "ui.newbieGuideShown":
+                if (!_app.Cfg.NewbieGuideShown)
+                {
+                    _app.Cfg.NewbieGuideShown = true;
+                    ConfigStore.Save(_app.Cfg);
+                }
+                return true;
+
+            case "ui.starPromptDone":
+                if (!_app.Cfg.StarPromptDone)
+                {
+                    _app.Cfg.StarPromptDone = true;
                     ConfigStore.Save(_app.Cfg);
                 }
                 return true;
@@ -1751,6 +1770,7 @@ public sealed class PanelWindow : Form
                             cfg.HideOtherPets = ApiClient.ReadBool(kv.Value);
                             hideOthersChanged = true;
                             break;
+                        case "newbieGuideShown": cfg.NewbieGuideShown = ApiClient.ReadBool(kv.Value); break;
                         case "hideMainBar": cfg.HideMainBar = ApiClient.ReadBool(kv.Value); break;
                         case "barShowClock": cfg.BarShowClock = ApiClient.ReadBool(kv.Value); break;
                         case "hideRemoteBars": cfg.HideRemoteBars = ApiClient.ReadBool(kv.Value); break;
@@ -1763,6 +1783,7 @@ public sealed class PanelWindow : Form
                         case "alignPetsToGrid": cfg.AlignPetsToGrid = ApiClient.ReadBool(kv.Value); break;
                         case "mainAlignToGrid": cfg.MainAlignToGrid = ApiClient.ReadBool(kv.Value); break;
                         case "gridAlignRight": cfg.GridAlignRight = ApiClient.ReadBool(kv.Value); break;
+                        case "gridAutoFill": cfg.GridAutoFill = ApiClient.ReadBool(kv.Value); break;
                         case "gridSpacing": cfg.GridSpacing = (int)Math.Clamp(ApiClient.ReadLong(kv.Value), 0, 48); break;
                         case "remoteFollowMain": cfg.RemoteFollowMainScale = ApiClient.ReadBool(kv.Value); break;
                         case "remoteScale":
@@ -2494,8 +2515,13 @@ public sealed class PanelWindow : Form
                 cfg.LeaderboardPaused = false;
                 cfg.LeaderboardPausedScope = cfg.LeaderboardConsentScope;
                 ConfigStore.Save(cfg);
-                return await _app.Leaderboard.StatusAsync(
-                    "luck", LeaderboardPolicy.IsAccepted(cfg.LeaderboardConsent));
+                // 手动开启/重新启用后立即同步：新身份领取 token；退出过的身份带 rejoin 恢复。
+                if (LeaderboardPolicy.IsAccepted(cfg.LeaderboardConsent))
+                {
+                    return await _app.Leaderboard.SyncAsync(
+                        force: true, board: "luck", includeLocalInResult: true);
+                }
+                return await _app.Leaderboard.StatusAsync("luck", includeLocal: false);
             }
 
             case "leaderboard.pause":

@@ -30,7 +30,7 @@
 html.dwm-rounded { --panel-radius: 8px; }
 
 * { box-sizing: border-box; outline: none; }
-html, body { margin: 0; height: 100%; overflow: hidden; }
+html, body { margin: 0; height: 100%; overflow: hidden; overflow: clip; overscroll-behavior: none; }
 body {
   font-family: "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif;
   font-size: 15px;
@@ -390,7 +390,7 @@ body.panel-maximized #maxBtn .icon-restore { display: block; }
 .inherit-login .btn { height: 34px; padding: 0 14px; font-size: 13px; flex: none; }
 
 /* 设置 */
-.settings-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-right: 6px; }
+.settings-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-right: 6px; }
 .settings-search-bar { position: sticky; top: 0; z-index: 8; display: flex; align-items: center; gap: 10px; padding: 8px 4px 10px; margin-bottom: 6px; background: color-mix(in srgb, var(--cream-2) 92%, transparent); backdrop-filter: blur(4px); border-radius: 10px; }
 .settings-search-bar .input { flex: 1 1 auto; min-width: 160px; }
 .settings-search-bar #settingsSearchCount { font-size: 12px; white-space: nowrap; }
@@ -483,6 +483,8 @@ body.panel-maximized #maxBtn .icon-restore { display: block; }
 .room-right { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
 .room-left .panel-box .input { min-width: 0; }
 .room-left .panel-box .btn { flex-shrink: 0; }
+.room-position-sub { margin-bottom: 10px; }
+.room-position-btn { width: 100%; justify-content: center; }
 .panel-box { background: var(--cream-2); border: 2px solid var(--border); border-radius: 16px; padding: 16px; }
 .room-no { font-size: 30px; font-weight: 900; color: var(--ink-strong); letter-spacing: 1px; display: flex; align-items: center; gap: 10px; }
 .room-no .copy { font-size: 13px; font-weight: 700; padding: 4px 10px; border-radius: 8px; background: var(--cream-4); border: 1.5px solid var(--border); cursor: pointer; }
@@ -691,6 +693,19 @@ body.panel-maximized #maxBtn .icon-restore { display: block; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 
 .modal-host { position: fixed; inset: 0; background: rgba(40, 26, 18, .35); display: flex; align-items: center; justify-content: center; z-index: 60; }
+.star-prompt {
+  position: absolute; right: 18px; bottom: 18px; z-index: 45;
+  width: min(390px, calc(100% - 36px));
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 14px 16px; border-radius: 14px;
+  border: 1.5px solid color-mix(in srgb, var(--theme-accent) 45%, var(--border));
+  background: var(--cream-2); box-shadow: 0 14px 34px rgba(0, 0, 0, .18);
+  opacity: 0; transform: translateY(10px); transition: opacity .2s ease, transform .2s ease;
+}
+.star-prompt.show { opacity: 1; transform: translateY(0); }
+.star-prompt-text { font-size: 13px; line-height: 1.65; color: var(--ink-strong); }
+.star-prompt-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.star-prompt-actions .btn { height: 30px; padding: 0 14px; border-radius: 9px; font-size: 12px; box-shadow: none; }
 .modal { width: 420px; max-width: calc(100vw - 32px); max-height: calc(100vh - 32px); overflow-y: auto; scrollbar-gutter: stable; background: var(--cream-2); border: 2px solid var(--border); border-radius: 20px; padding: 22px; box-shadow: 0 18px 50px rgba(0, 0, 0, .25); animation: pop .22s cubic-bezier(.2, 1.2, .4, 1); }
 .modal .btn:active { transform: none; }
 /* 弹窗底部操作区：内容再长也固定在可视区底部，不需要滚到最底下才能确认。 */
@@ -709,6 +724,54 @@ body.panel-maximized #maxBtn .icon-restore { display: block; }
 .modal-actions--center { justify-content: center; }
 /* 操作区自带底部留白，弹窗不再额外留内边距，避免滚动内容从按钮下方露出。 */
 .modal:has(.modal-actions) { padding-bottom: 0; }
+
+/* 新手指引 */
+.modal.newbie-guide-modal { width: min(680px, calc(100vw - 32px)); padding: 0; overflow: hidden; }
+.newbie-guide { display: flex; flex-direction: column; max-height: calc(100vh - 40px); }
+.guide-head { padding: 16px 22px 8px; }
+.guide-progress { display: flex; gap: 5px; margin-bottom: 10px; }
+.guide-progress span { height: 4px; flex: 1; border-radius: 999px; background: color-mix(in srgb, var(--ink) 14%, transparent); transition: background .2s; }
+.guide-progress span.on { background: var(--theme-accent-strong); }
+.guide-headline { display: flex; align-items: center; gap: 10px; }
+.guide-kicker { font-size: 11px; font-weight: 800; letter-spacing: .08em; color: var(--ink-dim); }
+.guide-step { margin-left: auto; font-size: 11.5px; font-weight: 700; color: var(--ink-dim); font-variant-numeric: tabular-nums; }
+.guide-close { width: 30px; height: 30px; border-radius: 50%; background: var(--cream-4); color: var(--ink-dim); font-size: 19px; line-height: 1; }
+.guide-close:hover { background: var(--active); color: var(--ink-strong); }
+.guide-body { min-height: 0; padding: 2px 22px 10px; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.guide-hero { display: flex; align-items: center; gap: 13px; margin: 4px 0 14px; }
+.guide-index { width: 44px; flex: none; display: flex; align-items: center; justify-content: center; color: var(--theme-accent-strong); font-weight: 900; font-size: 26px; letter-spacing: .03em; }
+.guide-hero h2 { margin: 0; font-size: 21px; color: var(--ink-strong); }
+.guide-hero p { margin: 3px 0 0; font-size: 12.5px; color: var(--ink-dim); }
+.guide-list { margin: 0; padding: 0; list-style: none; }
+.guide-list li { position: relative; padding: 7px 0 7px 20px; font-size: 13.5px; line-height: 1.7; color: var(--ink); }
+.guide-list li::before { content: ""; position: absolute; left: 3px; top: 15px; width: 6px; height: 6px; border-radius: 50%; background: var(--theme-accent-strong); }
+.guide-tip { margin: 12px 0 2px; padding: 10px 13px; border-radius: 11px; border: 1px dashed var(--theme-line); background: var(--theme-accent-soft); font-size: 12px; line-height: 1.65; color: var(--ink); }
+.guide-social { margin: 12px 0 4px; padding: 12px 14px; border-radius: 12px; border: 1px dashed var(--theme-line); background: var(--theme-accent-soft); }
+.guide-thanks { margin: 0 0 10px; font-size: 12.5px; line-height: 1.7; color: var(--ink); }
+.guide-social-links { display: flex; flex-wrap: wrap; gap: 8px; }
+.guide-social-card { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 9px 12px; border-radius: 10px; border: 1.5px solid var(--theme-line); background: var(--cream-2); color: var(--ink-strong); text-decoration: none; }
+.guide-social-card:hover { background: var(--cream-4); }
+.guide-social-name { font-size: 12px; font-weight: 800; }
+.guide-social-url { font-size: 11px; color: var(--ink-dim); overflow-wrap: anywhere; }
+.guide-links { display: flex; flex-wrap: wrap; gap: 7px; margin: 14px 0 2px; }
+.guide-link { height: 31px; padding: 0 12px; border-radius: 9px; border: 1.5px solid var(--theme-line); background: var(--cream-4); color: var(--ink-strong); font-size: 12px; font-weight: 700; }
+.guide-link:hover { background: var(--theme-accent-soft); }
+.guide-foot { display: flex; align-items: center; gap: 9px; padding: 13px 22px 16px; border-top: 1px solid var(--theme-line-soft); background: var(--cream-2); }
+.guide-spacer { flex: 1; }
+.guide-skip { font-size: 12px; font-weight: 700; color: var(--ink-dim); padding: 6px 8px; }
+.guide-skip:hover { color: var(--ink-strong); }
+.settings-search-bar .settings-guide-btn { flex: none; }
+.guide-target-flash { animation: guideTargetFlash 2.4s ease; }
+@keyframes guideTargetFlash {
+  0%, 25% { background: var(--theme-accent-soft); box-shadow: inset 0 0 0 2px var(--theme-accent-strong); }
+  100% { background: transparent; box-shadow: inset 0 0 0 2px transparent; }
+}
+/* 联机页跳到「桌宠与窗口」时高亮整组，2.4s 后自动消退。 */
+.settings-group-flash { animation: settingsGroupFlash 2.4s ease; }
+@keyframes settingsGroupFlash {
+  0%, 25% { box-shadow: 0 0 0 2px var(--theme-accent-strong), 0 12px 28px color-mix(in srgb, var(--theme-accent) 30%, transparent); }
+  100% { box-shadow: 0 0 0 2px transparent; }
+}
 body.theme-has-bg .modal-actions { background-color: color-mix(in srgb, var(--cream-2) 58%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
 @keyframes pop { from { transform: scale(.8); opacity: 0; } to { transform: scale(1); opacity: 1; } }
 .reward { position: relative; display: flex; flex-direction: column; align-items: center; gap: 10px; }

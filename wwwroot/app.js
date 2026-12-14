@@ -126,6 +126,10 @@
     leaderboardLoading: false,
     leaderboardError: '',
     leaderboardConsentOpen: false,
+    newbieGuideOpen: false,
+    // 本次运行内记住教程页码；只放在内存里，关闭程序后自然丢弃。
+    newbieGuidePage: 0,
+    starPromptOpen: false,
     leaderboardRefreshedAt: 0,
     disclaimerOpen: false,
     uacPromptOpen: false,
@@ -243,6 +247,8 @@
     const host = document.getElementById('modalHost');
     host.classList.add('hidden');
     host.innerHTML = '';
+    // 弹窗关闭后再给 Star 横幅一次机会；只在 due 时显示一次。
+    setTimeout(maybeShowStarPrompt, 350);
   }
 
   function confirmOwnerRoomAction(message, onConfirm) {
@@ -1071,18 +1077,23 @@
     ['accentSoft', '强调浅色'],
   ];
 
-  function scrollSettingsSectionIntoView(section, behavior = 'smooth') {
+  // 只滚动设置页自己的滚动容器；禁止 scrollIntoView，它会连带滚动 html/body，把标题栏一起滚出窗口。
+  function scrollSettingsElementIntoView(element, behavior = 'smooth', align = 'center') {
     const scroller = document.querySelector('.settings-scroll');
-    if (!scroller || !section) return;
-    // 不能对 section 调 scrollIntoView：它会连带滚动 html/body，把标题栏一起滚出窗口。
+    if (!scroller || !element || !scroller.contains(element)) return;
     const scrollerRect = scroller.getBoundingClientRect();
-    const sectionRect = section.getBoundingClientRect();
-    const target = scroller.scrollTop
-      + (sectionRect.top - scrollerRect.top)
-      - Math.max(8, (scroller.clientHeight - sectionRect.height) / 2);
+    const elementRect = element.getBoundingClientRect();
+    const raw = scroller.scrollTop + (elementRect.top - scrollerRect.top);
+    const target = align === 'top'
+      ? raw - 8
+      : raw - Math.max(8, (scroller.clientHeight - elementRect.height) / 2);
     scroller.scrollTo({ top: Math.max(0, target), behavior });
     // 防御性复位：滚动只允许发生在 .settings-scroll 内。
     resetDocumentScroll();
+  }
+
+  function scrollSettingsSectionIntoView(section, behavior = 'smooth') {
+    scrollSettingsElementIntoView(section, behavior, 'center');
   }
 
   function openThemeSettings() {
@@ -1102,6 +1113,30 @@
       void section.offsetWidth;
       section.classList.add('theme-highlight');
       setTimeout(() => section.classList.remove('theme-highlight'), 1700);
+    };
+    setTimeout(reveal, 80);
+    setTimeout(reveal, 360);
+  }
+
+  // 联机页左下「更多桌宠位置策略设置」：跳到「桌宠与窗口」并高亮整组，方便直接调网格对齐点/位置策略。
+  function openPositionStrategySettings() {
+    state.settingsSearch = '';
+    state.settingsOpenGroups.add('window');
+    saveSettingsOpenGroups();
+    if (state.page !== 'settings') navigate('settings');
+    const reveal = () => {
+      const group = document.getElementById('settings-group-window');
+      if (!group) return;
+      if (group.tagName === 'DETAILS' && !group.open) {
+        group.open = true;
+        state.settingsOpenGroups.add('window');
+        saveSettingsOpenGroups();
+      }
+      scrollSettingsElementIntoView(group, 'smooth', 'top');
+      group.classList.remove('settings-group-flash');
+      void group.offsetWidth;
+      group.classList.add('settings-group-flash');
+      setTimeout(() => group.classList.remove('settings-group-flash'), 2400);
     };
     setTimeout(reveal, 80);
     setTimeout(reveal, 360);
@@ -1250,6 +1285,8 @@
       if (isLogged() && authOnlineAvailable()) ensureBag().catch(() => { });
       maybeShowDisclaimer();
       maybeShowUacPrompt();
+      maybeShowNewbieGuide();
+      setTimeout(maybeShowStarPrompt, 1500);
       maybeOpenEmoteEditor();
     } catch (e) { toast(tr('error.initFailed', '初始化失败：{error}', { error: e.message }), 'err'); }
   }
@@ -1284,7 +1321,7 @@
         closeModal();
         try { await call('ui.disclaimerShown'); } catch { }
         // 免责声明之后再询问一次 UAC；使用 setTimeout 让当前弹窗先完成关闭。
-        setTimeout(() => maybeShowUacPrompt(), 120);
+        setTimeout(() => { maybeShowUacPrompt(); maybeShowNewbieGuide(); }, 120);
       };
     });
   }
@@ -1316,6 +1353,7 @@
         if (state.boot) state.boot.uacPromptShown = true;
         closeModal();
         try { call('ui.uacPromptResult', { granted }); } catch { }
+        setTimeout(maybeShowNewbieGuide, 300);
       };
       yes.onclick = async () => {
         yes.disabled = true; no.disabled = true;
@@ -1331,6 +1369,7 @@
           if (r?.restarting) toast(tr('uac.grantedRestarting', '已授予管理员权限，正在重启…'));
           else if (r?.cancelled) toast(tr('uac.cancelled', '已取消 UAC，继续使用普通权限；可随时在设置中开启'), 'err');
           else if (r?.elevated) toast(tr('uac.elevated', '已启用管理员权限启动'));
+          setTimeout(maybeShowNewbieGuide, 300);
         } catch {
           yes.disabled = false; no.disabled = false;
           yes.textContent = tr('common.yes', '是');
@@ -1598,6 +1637,8 @@
       }
       maybeShowDisclaimer();
       maybeShowUacPrompt();
+      maybeShowNewbieGuide();
+      setTimeout(maybeShowStarPrompt, 1500);
       maybeOpenEmoteEditor();
       return;
     }
@@ -1806,6 +1847,14 @@
       document.body.scrollTop = 0;
     }
   }
+
+  // 兜底：只要 document / html / body 发生滚动就立刻归零，窗口 UI 永远不跟着页面走。
+  document.addEventListener('scroll', event => {
+    const target = event.target;
+    if (target === document || target === document.documentElement || target === document.body) {
+      resetDocumentScroll();
+    }
+  }, true);
 
   function navigate(key) {
     hideSynthPopover(true);
@@ -2057,13 +2106,8 @@
       navigate('settings');
       // 只滚动设置页自己的滚动容器，禁止 scrollIntoView 把整个窗口/标题栏带偏。
       setTimeout(() => {
-        const scroller = document.querySelector('.settings-scroll');
-        const account = document.querySelector('[data-section-id="account"]');
-        if (scroller && account) {
-          const top = account.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
-          scroller.scrollTo({ top: Math.max(0, top - 8), behavior: 'smooth' });
-        }
-        resetDocumentScroll();
+        scrollSettingsElementIntoView(
+          document.querySelector('[data-section-id="account"]'), 'smooth', 'top');
       }, 80);
       return;
     }
@@ -5517,6 +5561,10 @@
               <div class="switch ${state.boot?.settings?.hideOtherPets ? 'on' : ''}" id="hideOthers"></div>
             </div>
           </div>
+          <div class="panel-box">
+            <div class="setting-sub room-position-sub">${tr('room.positionStrategy.sub', '网格对齐点、保留原位与自动补位都在「桌宠与窗口」里调整')}</div>
+            <button class="btn ghost room-position-btn" id="roomPositionSettingsBtn" type="button">${tr('room.positionStrategy.open', '更多桌宠位置策略设置')}</button>
+          </div>
         </div>
         <div class="room-right">
           <div class="panel-box" style="flex:1;display:flex;flex-direction:column;min-height:0">
@@ -5690,6 +5738,7 @@
         } catch { }
       };
     });
+    document.getElementById('roomPositionSettingsBtn')?.addEventListener('click', openPositionStrategySettings);
     document.getElementById('hideOthers').onclick = async () => {
       const hide = !state.boot?.settings?.hideOtherPets;
       try {
@@ -6656,7 +6705,7 @@
     groups.push(
       makeGroup('account', tr('settings.group.account', '账号与兑换'), tr('settings.group.accountSub', '区服、账号、点击与兑换码'), ['account', 'redeem']),
       makeGroup('input', tr('settings.group.input', '输入与录制'), tr('settings.group.inputSub', '桌面键盘与快捷键'), ['keyboard', 'hotkeys']),
-      makeGroup('window', tr('settings.group.window', '桌宠与窗口'), tr('settings.group.windowSub', '大小、屏幕、不透明度与头饰微调'), ['window', 'accessory']),
+      makeGroup('window', tr('settings.group.window', '桌宠与窗口'), tr('settings.group.windowSub', '大小、屏幕、不透明度、头饰与游戏模式'), ['window', 'accessory']),
       makeGroup('obs', tr('settings.group.obs', 'OBS 采集'), tr('settings.group.obsSub', '采集窗口、背景与兼容模式'), ['obs']),
       makeGroup('theme', tr('settings.group.theme', '主题与外观'), tr('settings.group.themeSub', '主题色、背景图与主题预设'), ['theme']),
       makeGroup('interaction', tr('settings.group.interaction', '联机与互动'), tr('settings.group.interactionSub', '联机桌宠、宝箱、自动化与通知'), ['room', 'auto', 'notify']),
@@ -6667,6 +6716,16 @@
     const fragment = document.createDocumentFragment();
     for (const group of groups.filter(Boolean)) fragment.appendChild(group);
     scroller.insertBefore(fragment, anchor || null);
+
+    // 游戏模式整块连同进程规则移到「桌宠与窗口」底部：先调常规大小/位置，再处理游戏模式的临时覆盖。
+    const windowGroup = groups.find(group => group?.dataset.groupId === 'window');
+    const gameModeBox = scroller.querySelector('#gameModeProfileBox');
+    if (windowGroup && gameModeBox) {
+      const body = windowGroup.querySelector('.settings-group-body');
+      const gameRule = scroller.querySelector('#gameRuleInput')?.closest('.setting-item');
+      body.appendChild(gameModeBox);
+      if (gameRule) body.appendChild(gameRule);
+    }
   }
 
   function themePresetPreviewHtml(preset, activeId) {
@@ -6783,6 +6842,307 @@
         }
       };
     });
+  }
+
+  /* ---------------- 新手指引 ---------------- */
+
+  function newbieGuidePages() {
+    return [
+      {
+        title: tr('guide.page1.title', '开始使用'),
+        subtitle: tr('guide.page1.sub', '先完成这几件事，后面的功能才有意义'),
+        bullets: [
+          tr('guide.page1.b1', '先在「账号与兑换」选择区服并登录；不登录只能用本地功能。'),
+          tr('guide.page1.b2', '「自动补贴点击」：可用点击低于 1000 时自动补 10000。'),
+          tr('guide.page1.b3', '「自动领取宝箱」：倒计时结束后至少等 5 秒再领取。'),
+          tr('guide.page1.b4', '兑换码也在「账号与兑换」里，登录后使用。'),
+        ],
+        tip: tr('guide.page1.tip', '记不住设置名字？直接搜，名称和说明都能匹配。'),
+        links: [{ label: tr('guide.link.account', '账号与兑换'), target: 'guide-account' }],
+      },
+      {
+        title: tr('guide.page2.title', '桌宠怎么摆'),
+        subtitle: tr('guide.page2.sub', '大小、位置和网格之间的关系'),
+        bullets: [
+          tr('guide.page2.b1', '桌宠大小、不透明度、默认显示屏幕都在「桌宠与窗口」。'),
+          tr('guide.page2.b2', '网格吸附只影响移动后的落点，不会改变角色大小。'),
+          tr('guide.page2.b3', '主角参与网格吸附时，联机角色会锁定为「跟随主角」大小；关闭后恢复自定义。'),
+          tr('guide.page2.b4', '配件微调：把配件调整到你喜欢的位置。'),
+        ],
+        tip: tr('guide.page2.tip', '先定大小，再调位置。网格和大小是两件事。'),
+        links: [
+          { label: tr('guide.link.window', '桌宠与窗口'), target: 'guide-window' },
+          { label: tr('guide.link.accessory', '配件微调'), target: 'guide-accessory' },
+        ],
+      },
+      {
+        title: tr('guide.page3.title', '键盘与快捷键'),
+        subtitle: tr('guide.page3.sub', '桌面键盘和全局按键都在这里'),
+        bullets: [
+          tr('guide.page3.b1', '桌面键盘有「不显示 / 26 键 / 鸣潮专属 / 音游 / 手柄」几种模式。'),
+          tr('guide.page3.b2', '快捷键：点输入框后直接按新组合；Esc 取消，Backspace 清除。'),
+          tr('guide.page3.b3', '默认：F5 刷新、F7 穿透、F8 切屏、F9 显示隐藏、Ctrl+Alt+1~6 表情。'),
+        ],
+        tip: tr('guide.page3.tip', '快捷键是全局的。录制时先避开常用软件的组合。'),
+        links: [
+          { label: tr('guide.link.input', '输入与录制'), target: 'guide-keyboard' },
+          { label: tr('guide.link.hotkeys', '快捷键'), target: 'guide-hotkeys' },
+        ],
+      },
+      {
+        title: tr('guide.page4.title', '联机与自动化'),
+        subtitle: tr('guide.page4.sub', '联机、宝箱通知和自动功能'),
+        bullets: [
+          tr('guide.page4.b1', '联机角色的大小、排列方向、隐藏其他成员在「联机与互动」。'),
+          tr('guide.page4.b2', '宝箱通知可以按稀有度和类型筛选。'),
+          tr('guide.page4.b3', '自动表情、自动点击、自动升阶合成都在这一组。'),
+          tr('guide.page4.b4', 'ServerChan 推送只负责启动 / 退出 / 测试通知，不执行外部脚本。'),
+        ],
+        tip: tr('guide.page4.tip', '自动功能默认关闭。需要时再逐项打开，出问题也容易定位。'),
+        links: [
+          { label: tr('guide.link.room', '联机与互动'), target: 'guide-room' },
+          { label: tr('guide.link.notify', '宝箱通知'), target: 'guide-notify' },
+          { label: tr('guide.link.push', 'ServerChan'), target: 'guide-push' },
+        ],
+      },
+      {
+        title: tr('guide.page5.title', '外观与进阶'),
+        subtitle: tr('guide.page5.sub', '主题、采集和游戏模式'),
+        bullets: [
+          tr('guide.page5.b1', '主题预设、背景图、底栏独立配色在「主题与外观」。'),
+          tr('guide.page5.b2', 'OBS 采集窗口和透明背景在「OBS 采集」。'),
+          tr('guide.page5.b3', '游戏模式自定义会临时覆盖大小 / 透明度 / 帧率，退出后恢复。'),
+          tr('guide.page5.b4', '更新、管理员权限、日志一般不用动。'),
+        ],
+        tip: tr('guide.page5.tip', '更多玩法等着你探索！'),
+        links: [
+          { label: tr('guide.link.theme', '主题与外观'), target: 'guide-theme' },
+          { label: tr('guide.link.gamemode', '游戏模式'), target: 'guide-gamemode' },
+          { label: tr('guide.link.update', '程序与更新'), target: 'guide-update' },
+        ],
+      },
+      {
+        title: tr('guide.page6.title', '隐藏操作'),
+        subtitle: tr('guide.page6.sub', '设置里没有写，但很好用'),
+        bullets: [
+          tr('guide.page6.b1', '按住 Ctrl 不要松开，再点击角色 = 加入多选。'),
+          tr('guide.page6.b2', '保持按住 Ctrl 拖动 = 整组移动。'),
+          tr('guide.page6.b3', 'Ctrl + A = 选中所有联机角色（主角不变）。'),
+          tr('guide.page6.b4', '主页 Ctrl + 滚轮 = 缩放页面。'),
+          tr('guide.page6.b5', '悬停桌宠 = 表情轮盘；右键桌宠 = 菜单。'),
+          tr('guide.page6.b6', '点底栏 / 数字区 = 打开主面板。'),
+          tr('guide.page6.b7', 'F7 穿透、F8 切屏、F9 显示 / 隐藏。'),
+        ],
+        tip: tr('guide.page6.tip', '多选和整组拖动都要保持按住 Ctrl。'),
+        social: {
+          thanks: tr('guide.page6.thanks',
+            '如果喜欢的话烦请给我一个Star和关注或者告诉身边的朋友们！你的喜欢是我继续维护的最大动力，谢谢你们！'),
+          links: [
+            {
+              label: 'GitHub',
+              url: 'https://github.com/DanielToyama/WuwaTappoNative',
+              display: 'github.com/DanielToyama/WuwaTappoNative',
+            },
+            {
+              label: tr('guide.page6.bilibili', '哔哩哔哩'),
+              url: 'https://space.bilibili.com/1333478733/',
+              display: 'space.bilibili.com/1333478733',
+            },
+          ],
+        },
+        links: [],
+      },
+    ];
+  }
+
+  function markNewbieGuideSeen() {
+    if (!state.boot?.settings || state.boot.settings.newbieGuideShown === true) return;
+    state.boot.settings.newbieGuideShown = true;
+    // 专用 UI 命令只落盘，不触发 ApplySettings/boot，避免把刚刚定位到的高亮重新渲染掉。
+    call('ui.newbieGuideShown').catch(() => { });
+  }
+
+  function newbieGuideFocus(target) {
+    state.newbieGuideOpen = false;
+    closeModal();
+    markNewbieGuideSeen();
+    state.settingsSearch = '';
+    navigate('settings');
+    setTimeout(() => {
+      const input = document.getElementById('settingsSearch');
+      if (input) {
+        input.value = '';
+        filterSettings('');
+      }
+      const row = document.querySelector(`[data-guide="${target}"]`);
+      if (!row) {
+        toast(tr('guide.notFound', '没有找到对应的设置项'));
+        return;
+      }
+      const group = row.closest('.settings-group');
+      if (group && group.tagName === 'DETAILS' && !group.open) {
+        group.open = true;
+        if (group.dataset.groupId) {
+          state.settingsOpenGroups.add(group.dataset.groupId);
+          saveSettingsOpenGroups();
+        }
+      }
+      scrollSettingsElementIntoView(row, 'auto', 'center');
+      row.classList.remove('guide-target-flash');
+      void row.offsetWidth;
+      row.classList.add('guide-target-flash');
+      setTimeout(() => row.classList.remove('guide-target-flash'), 2400);
+      toast(tr('guide.located', '已定位到：{v}', { v: row.dataset.guideName || '' }));
+    }, 80);
+  }
+
+  function openNewbieGuide(start = null) {
+    if (state.newbieGuideOpen) return;
+    state.newbieGuideOpen = true;
+    const pages = newbieGuidePages();
+    const requested = start == null ? state.newbieGuidePage : start;
+    let index = Math.max(0, Math.min(pages.length - 1, Number(requested) || 0));
+
+    const paint = (host) => {
+      state.newbieGuidePage = index;
+      const page = pages[index];
+      host.querySelector('.guide-progress').innerHTML = pages
+        .map((_, i) => `<span class="${i <= index ? 'on' : ''}"></span>`).join('');
+      host.querySelector('.guide-step').textContent = `${index + 1} / ${pages.length}`;
+      host.querySelector('.guide-body').innerHTML = `
+        <div class="guide-hero">
+          <span class="guide-index">${String(index + 1).padStart(2, '0')}</span>
+          <div><h2>${esc(page.title)}</h2><p>${esc(page.subtitle)}</p></div>
+        </div>
+        <ul class="guide-list">${page.bullets.map(item => `<li>${esc(item)}</li>`).join('')}</ul>
+        ${page.tip ? `<div class="guide-tip">${esc(page.tip)}</div>` : ''}
+        ${page.social ? `<div class="guide-social">
+          <p class="guide-thanks">${esc(page.social.thanks)}</p>
+          <div class="guide-social-links">${page.social.links.map(item =>
+            `<a class="guide-social-card" href="${esc(item.url)}" target="_blank" rel="noreferrer">
+              <span class="guide-social-name">${esc(item.label)}</span>
+              <span class="guide-social-url">${esc(item.display)}</span>
+            </a>`).join('')}</div>
+        </div>` : ''}
+        ${page.links.length ? `<div class="guide-links">${page.links.map(link =>
+          `<button type="button" class="guide-link" data-target="${esc(link.target)}">${esc(tr('guide.goTo', '去设置：{v} →', { v: link.label }))}</button>`
+        ).join('')}</div>` : ''}`;
+      host.querySelector('.guide-prev').disabled = index === 0;
+      host.querySelector('.guide-next').textContent = index === pages.length - 1
+        ? tr('guide.done', '完成')
+        : tr('guide.next', '下一步');
+      host.querySelectorAll('.guide-link').forEach(button => {
+        button.onclick = () => newbieGuideFocus(button.dataset.target);
+      });
+      host.querySelector('.guide-body').scrollTop = 0;
+    };
+
+    modal(`
+      <div class="newbie-guide">
+        <div class="guide-head">
+          <div class="guide-progress"></div>
+          <div class="guide-headline">
+            <span class="guide-kicker">${esc(tr('guide.kicker', '新手指引'))}</span>
+            <span class="guide-step"></span>
+            <button class="guide-close" type="button" aria-label="${esc(tr('guide.close', '关闭'))}">×</button>
+          </div>
+        </div>
+        <div class="guide-body"></div>
+        <div class="guide-foot">
+          <button class="guide-skip" type="button">${esc(tr('guide.skip', '跳过'))}</button>
+          <span class="guide-spacer"></span>
+          <button class="btn ghost guide-prev" type="button">${esc(tr('guide.prev', '上一步'))}</button>
+          <button class="btn primary guide-next" type="button">${esc(tr('guide.next', '下一步'))}</button>
+        </div>
+      </div>`, host => {
+      const finish = (resetPage = false) => {
+        state.newbieGuideOpen = false;
+        if (resetPage) state.newbieGuidePage = 0;
+        markNewbieGuideSeen();
+        closeModal();
+      };
+      host.onclick = event => { if (event.target === host) finish(); };
+      host.querySelector('.guide-close').onclick = () => finish();
+      host.querySelector('.guide-skip').onclick = () => finish();
+      host.querySelector('.guide-prev').onclick = () => {
+        if (index <= 0) return;
+        index--;
+        paint(host);
+      };
+      host.querySelector('.guide-next').onclick = () => {
+        if (index >= pages.length - 1) {
+          finish(true);
+          return;
+        }
+        index++;
+        paint(host);
+      };
+      paint(host);
+    }, 'newbie-guide-modal');
+  }
+
+  let newbieGuideRetry = 0;
+
+  function maybeShowNewbieGuide() {
+    if (!state.boot || state.boot.settings?.newbieGuideShown) return;
+    if (state.newbieGuideOpen) return;
+    if (state.disclaimerOpen || state.uacPromptOpen || state.leaderboardConsentOpen) {
+      if (newbieGuideRetry++ < 24) setTimeout(maybeShowNewbieGuide, 500);
+      return;
+    }
+    const host = document.getElementById('modalHost');
+    if (host && !host.classList.contains('hidden')) {
+      if (newbieGuideRetry++ < 24) setTimeout(maybeShowNewbieGuide, 500);
+      return;
+    }
+    newbieGuideRetry = 0;
+    openNewbieGuide();
+  }
+
+  // 使用两天后显示一次右下角 Star 横幅；跳转和不再提示都只处理一次。
+  function openStarPrompt() {
+    if (state.starPromptOpen || !state.boot?.starPromptDue) return;
+    if (state.newbieGuideOpen || state.disclaimerOpen || state.uacPromptOpen || state.leaderboardConsentOpen) return;
+    const modalHost = document.getElementById('modalHost');
+    if (modalHost && !modalHost.classList.contains('hidden')) return;
+    const shell = document.querySelector('.shell');
+    if (!shell) return;
+
+    state.starPromptOpen = true;
+    const el = document.createElement('div');
+    el.id = 'starPrompt';
+    el.className = 'star-prompt';
+    el.innerHTML = `
+      <div class="star-prompt-text">${esc(tr('starPrompt.text', '如果这个项目可以帮到你，希望在Github上收到你的Star哦'))}</div>
+      <div class="star-prompt-actions">
+        <a class="btn" href="https://github.com/DanielToyama/WuwaTappoNative" target="_blank"
+          rel="noreferrer" data-star-action="jump">${esc(tr('starPrompt.jump', '跳转'))}</a>
+        <button class="btn ghost" type="button" data-star-action="dismiss">${esc(tr('starPrompt.dismiss', '不再提示'))}</button>
+      </div>`;
+    shell.appendChild(el);
+    el.querySelector('[data-star-action="jump"]').addEventListener('click', () => {
+      // 等浏览器处理完 target="_blank" 再移除横幅。
+      setTimeout(finishStarPrompt, 0);
+    });
+    el.querySelector('[data-star-action="dismiss"]').addEventListener('click', finishStarPrompt);
+    requestAnimationFrame(() => el.classList.add('show'));
+  }
+
+  function finishStarPrompt() {
+    if (!state.starPromptOpen) return;
+    state.starPromptOpen = false;
+    if (state.boot) state.boot.starPromptDue = false;
+    const el = document.getElementById('starPrompt');
+    if (el) {
+      el.classList.remove('show');
+      setTimeout(() => el.remove(), 180);
+    }
+    call('ui.starPromptDone').catch(() => { });
+  }
+
+  function maybeShowStarPrompt() {
+    if (!state.boot?.starPromptDue || state.starPromptOpen) return;
+    openStarPrompt();
   }
 
   // ServerChan/Webhook 配置。URL 含密钥，只通过独立命令读写，不进入 settings.set。
@@ -7353,7 +7713,9 @@
     const rhythmDisplay = (key) => key === 'SPACE' ? '␣' : (key || '');
     const scalePct = Math.max(25, Math.min(200, Math.round((Number(s.scale) || 1) * 100)));
     const scalePreset = [25, 50, 75, 100, 125, 150, 200].includes(scalePct);
-    const remoteFollowMain = s.remoteFollowMain !== false;
+    // 主角参与网格吸附时，联机角色必须与主角同尺寸，因此“跟随主角”在此模式下锁定为已选。
+    const gridMainParity = !!s.alignPetsToGrid && s.mainAlignToGrid !== false;
+    const remoteFollowMain = gridMainParity || s.remoteFollowMain !== false;
     const remoteCustomPct = Math.max(25, Math.min(200, Math.round((Number(s.remoteScale) || 1) * 100)));
     const remoteScalePct = remoteFollowMain ? scalePct : remoteCustomPct;
     const remoteScalePreset = [25, 50, 75, 100, 125, 150, 200].includes(remoteScalePct);
@@ -7439,6 +7801,7 @@
         <div class="settings-search-bar">
           <input class="input" id="settingsSearch" placeholder="${tr('settings.searchPlaceholder', '搜索设置项（名称或说明）')}" value="${esc(state.settingsSearch)}" autocomplete="off" />
           <span class="muted" id="settingsSearchCount"></span>
+          <button class="btn ghost settings-guide-btn" id="guideOpenBtn" type="button">${tr('settings.guide.open', '新手指引')}</button>
         </div>
         <div class="empty-state hidden" id="settingsSearchEmpty">${tr('settings.searchEmpty', '没有匹配的设置项')}</div>
         ${updateBannerHtml()}
@@ -7473,7 +7836,7 @@
             </div>
           </div>` : `
           <div class="panel-box" style="display:flex;flex-direction:column;gap:12px">
-            <div class="setting-item" style="padding:0 0 10px 0;border-bottom:1px solid var(--border,#eee)">
+            <div class="setting-item" data-guide="guide-account" data-guide-name="${esc(tr('guide.link.account', '账号与兑换'))}" style="padding:0 0 10px 0;border-bottom:1px solid var(--border,#eee)">
               <div><div class="setting-title">${tr('settings.serverRegion.title', '服务器区服')}</div><div class="setting-sub">${tr('settings.serverRegion.sub', '选择官方桌宠所在的区服（切换后需重新登录）')}</div></div>
               <div class="setting-content">
                 <select class="select" id="setServerRegion">
@@ -7566,13 +7929,14 @@
               </select>
             </div>
           </div>
-          <div class="setting-item">
+          <div class="setting-item" data-guide="guide-window" data-guide-name="${esc(tr('guide.link.window', '桌宠与窗口'))}">
             <div><div class="setting-title">${tr('settings.window.remoteScale.title', '联机桌宠大小')}</div><div class="setting-sub">${tr('settings.window.remoteScale.sub', '默认跟随主角；取消勾选后可单独调整所有联机角色')}</div></div>
             <div class="setting-content">
-              <label style="display:flex;align-items:center;gap:6px;font-size:13px;color:var(--ink);cursor:pointer;white-space:nowrap">
-                <input type="checkbox" id="remoteFollowMain" ${remoteFollowMain ? 'checked' : ''} style="width:16px;height:16px;accent-color:#e3a765" />
+              <label style="display:flex;align-items:center;gap:6px;font-size:13px;color:${gridMainParity ? 'var(--ink-dim)' : 'var(--ink)'};opacity:${gridMainParity ? '.65' : '1'};cursor:${gridMainParity ? 'default' : 'pointer'};white-space:nowrap">
+                <input type="checkbox" id="remoteFollowMain" ${remoteFollowMain ? 'checked' : ''} ${gridMainParity ? 'disabled' : ''} style="width:16px;height:16px;accent-color:#e3a765;${gridMainParity ? 'opacity:.55;cursor:not-allowed' : ''}" />
                 ${tr('settings.followMain', '跟随主角')}
               </label>
+              ${gridMainParity ? `<span class="muted" style="font-size:11px;white-space:nowrap">${tr('settings.window.remoteScale.gridLocked', '开启主角对齐网格时不可用')}</span>` : ''}
               <select class="select" id="setRemoteScale" style="width:96px" ${remoteFollowMain ? 'disabled' : ''}>
                 ${[0.25, 0.5, 0.75, 1, 1.25, 1.5, 2].map(v => `<option value="${v}" ${Math.abs(remoteScalePct / 100 - v) < 0.005 ? 'selected' : ''}>${Math.round(v * 100)}%</option>`).join('')}
                 <option value="custom" disabled ${remoteScalePreset ? '' : 'selected'}>${tr('settings.custom', '自定义')}</option>
@@ -7643,7 +8007,7 @@
           </div>
           <div class="game-mode-profile" id="gameModeProfileBox">
             <div class="game-mode-profile-title">${tr('settings.window.gameModeCustom.badge', '游戏模式')}</div>
-          <div class="setting-item">
+          <div class="setting-item" data-guide="guide-gamemode" data-guide-name="${esc(tr('guide.link.gamemode', '游戏模式'))}">
             <div><div class="setting-title">${tr('settings.window.gameModeCustom.title', '游戏模式自定义')}</div><div class="setting-sub">${tr('settings.window.gameModeCustom.sub', '全屏或进程规则进入游戏模式时临时应用以下设置，退出后自动恢复')}</div></div>
             <div class="switch ${s.gameModeCustomEnabled ? 'on' : ''}" data-switch="gameModeCustomEnabled"></div>
           </div>
@@ -7716,12 +8080,12 @@
               <span id="hoverOpacityVal">${Math.round((s.hoverFadeOpacity ?? 0.4) * 100)}%</span>
             </div>
           </div>
-          <div class="setting-item">
+          <div class="setting-item" data-guide="guide-grid" data-guide-name="${esc(tr('settings.window.alignGrid.title', '将桌宠与网格对齐'))}">
             <div><div class="setting-title">${tr('settings.window.alignGrid.title', '将桌宠与网格对齐')}</div><div class="setting-sub">${tr('settings.window.alignGrid.sub', '开启后，联机角色和自定义伙伴移动后会吸附到虚拟网格；主角是否参与由下方开关控制')}</div></div>
             <div class="switch ${s.alignPetsToGrid ? 'on' : ''}" data-switch="alignPetsToGrid"></div>
           </div>
-          <div class="setting-item">
-            <div><div class="setting-title">${tr('settings.window.mainAlignGrid.title', '主角参与网格吸附')}</div><div class="setting-sub">${tr('settings.window.mainAlignGrid.sub', '默认开启；主角移动后也会吸附到网格。网格开启时主角与联机角色保持相同大小（游戏模式中临时解除）；直接打开本项也会启用网格对齐')}</div></div>
+          <div class="setting-item" data-guide="guide-main-grid" data-guide-name="${esc(tr('settings.window.mainAlignGrid.title', '主角参与网格吸附'))}">
+            <div><div class="setting-title">${tr('settings.window.mainAlignGrid.title', '主角参与网格吸附')}</div><div class="setting-sub">${tr('settings.window.mainAlignGrid.sub', '默认关闭；主角移动后也会吸附到网格。网格开启时主角与联机角色保持相同大小（游戏模式中临时解除）；直接打开本项也会启用网格对齐')}</div></div>
             <div class="switch ${s.mainAlignToGrid !== false ? 'on' : ''}" data-switch="mainAlignToGrid"></div>
           </div>
           <div class="setting-item">
@@ -7729,6 +8093,13 @@
             <div class="layout-switch" id="setGridAlignSide">
               <button type="button" class="layout-choice ${s.gridAlignRight === false ? 'active' : ''}" data-grid-side="left">${tr('settings.window.gridAlignSide.left', '左侧')}</button>
               <button type="button" class="layout-choice ${s.gridAlignRight !== false ? 'active' : ''}" data-grid-side="right">${tr('settings.window.gridAlignSide.right', '右侧')}</button>
+            </div>
+          </div>
+          <div class="setting-item">
+            <div><div class="setting-title">${tr('settings.window.gridPosition.title', '位置策略')}</div><div class="setting-sub">${tr('settings.window.gridPosition.sub', '成员离开或拖动松手后，自动补位按 Windows 桌面自动排列的方式，从对齐点开始逐列向下排满，再换下一列；保留原位则保持当前位置（需开启网格对齐）')}</div></div>
+            <div class="layout-switch" id="setGridPosition">
+              <button type="button" class="layout-choice ${s.gridAutoFill !== true ? 'active' : ''}" data-grid-position="keep">${tr('settings.window.gridPosition.keep', '保留原位')}</button>
+              <button type="button" class="layout-choice ${s.gridAutoFill === true ? 'active' : ''}" data-grid-position="fill">${tr('settings.window.gridPosition.fill', '自动补位')}</button>
             </div>
           </div>
           <div class="setting-item">
@@ -7764,7 +8135,7 @@
 
         <div class="section" data-section-id="obs">
           <div class="section-title">${tr('settings.section.obs', 'OBS 采集')}</div>
-          <div class="setting-item">
+          <div class="setting-item" data-guide="guide-obs" data-guide-name="${esc(tr('settings.section.obs', 'OBS 采集'))}">
             <div><div class="setting-title">${tr('settings.obs.enable.title', 'OBS 采集窗口')}</div><div class="setting-sub">${tr('settings.obs.enable.sub', '主角完整 GUI（数字/计数条/宝箱/昵称）和键盘/手柄面板一起显示；可自定义背景色或设为透明')}</div></div>
             <div class="switch ${s.captureMode ? 'on' : ''}" data-switch="captureMode"></div>
           </div>
@@ -7802,7 +8173,7 @@
 
         <div class="section" data-section-id="accessory">
           <div class="section-title">${tr('settings.section.accessory', '头饰位置微调')}</div>
-          <div class="setting-item accessory-tuning">
+          <div class="setting-item accessory-tuning" data-guide="guide-accessory" data-guide-name="${esc(tr('guide.link.accessory', '配件微调'))}">
             <div class="accessory-tuning-head">
               <div>
                 <div class="setting-title">${tr('settings.accessory.title', '当前头饰')}</div>
@@ -7857,7 +8228,7 @@
 
         <div class="section" id="themeSection" data-section-id="theme">
           <div class="section-title">${tr('settings.section.theme', '主题与外观')}</div>
-          <div class="setting-item">
+          <div class="setting-item" data-guide="guide-theme" data-guide-name="${esc(tr('guide.link.theme', '主题与外观'))}">
             <div><div class="setting-title">${tr('settings.theme.accent.title', '主题色')}</div><div class="setting-sub">${tr('settings.theme.accent.sub', '作为主色自动生成整套面板配色，也用于桌宠底部信息条')}</div></div>
             <div class="setting-content">
               <button type="button" class="color-picker-trigger" data-color-for="themeAccent" title="${tr('color.title', '选择颜色')}"></button>
@@ -7993,7 +8364,7 @@
               ${Array.from({ length: rhythmCount }, (_, i) => `<input class="input" data-rhythm-key="${i}" value="${esc(rhythmDisplay(rhythmKeys[i] || rhythmDefaults[rhythmCount][i]))}" style="width:42px;text-align:center;text-transform:uppercase;font-weight:700" inputmode="text" autocomplete="off" spellcheck="false" />`).join('')}
             </div>
           </div>` : ''}
-          <div class="setting-item">
+          <div class="setting-item" data-guide="guide-keyboard" data-guide-name="${esc(tr('guide.link.input', '输入与录制'))}">
             <div><div class="setting-title">${tr('settings.keyboard.mapping.title', '键盘映射')}</div><div class="setting-sub">${tr('settings.keyboard.mapping.sub', '桌面键盘完全穿透，不拦截输入')}</div></div>
             <div class="setting-content">
               ${[['hidden', tr('tray.keyboardHidden', '不显示')], ['letters', tr('tray.keyboardLetters', '26 键')], s.rhythmMode ? ['rhythm', tr('tray.keyboardRhythm', '音游模式')] : ['wuwa', tr('tray.keyboardWuwa', '鸣潮专属')], ['controller', tr('tray.keyboardController', '手柄')]].map(([k, label]) =>
@@ -8009,7 +8380,7 @@
         <div class="section" data-section-id="hotkeys">
           <div class="section-title">${tr('settings.section.hotkeys', '快捷键')}</div>
           <div class="hint muted" style="font-size:12px;margin:-4px 0 10px">${tr('settings.hotkeys.intro', '点击输入框后按下新组合键；Esc 取消，退格清除（禁用该快捷键）。支持 Ctrl / Alt / Shift + 普通按键。快捷键为被动监听，不会拦截其他程序的按键，也不影响按键延迟。')}</div>
-          <div class="setting-item">
+          <div class="setting-item" data-guide="guide-hotkeys" data-guide-name="${esc(tr('guide.link.hotkeys', '快捷键'))}">
             <div><div class="setting-title">${tr('settings.hotkeys.separate.title', '分开设置底栏快捷键')}</div><div class="setting-sub">${tr('settings.hotkeys.separate.sub', '关闭时用一个快捷键同时切换主角和远程角色底栏；开启后分别用两个快捷键控制。切换只影响当前显示和注册的行，另一模式已录制的绑定会保留。')}</div></div>
             <div class="switch ${s.separateBarHotkeys ? 'on' : ''}" data-switch="separateBarHotkeys"></div>
           </div>
@@ -8029,7 +8400,7 @@
 
         <div class="section" data-section-id="room">
           <div class="section-title">${tr('settings.section.room', '联机与宝箱')}</div>
-          <div class="setting-item">
+          <div class="setting-item" data-guide="guide-room" data-guide-name="${esc(tr('guide.link.room', '联机与互动'))}">
             <div><div class="setting-title">${tr('settings.room.layout.title', '联机桌宠排列')}</div><div class="setting-sub">${tr('settings.room.layout.sub', '横向贴底部排成一排；纵向贴屏幕右侧，排满后向左换列')}</div></div>
             <div class="setting-content">
               <div class="layout-switch" id="setCatLayout">
@@ -8118,7 +8489,7 @@
 
         <div class="section" data-section-id="notify">
           <div class="section-title">${tr('settings.section.notify', '通知')}</div>
-          <div class="setting-item">
+          <div class="setting-item" data-guide="guide-notify" data-guide-name="${esc(tr('guide.link.notify', '宝箱通知'))}">
             <div><div class="setting-title">${tr('settings.notify.chest.title', '宝箱领取通知')}</div><div class="setting-sub">${tr('settings.notify.chest.sub', '自动领取成功后，按下方稀有度/分类过滤发送 Windows 通知')}</div></div>
             <div class="switch ${s.notifyChestClaimed !== false ? 'on' : ''}" data-switch="notifyChestClaimed"></div>
           </div>
@@ -8186,7 +8557,7 @@
               ${lb.consent === 'accepted:1' ? `<button class="btn danger" id="leaderboardWithdrawBtn">${tr('settings.leaderboard.withdraw', '退出排行榜')}</button>` : ''}
             </div>
           </div>
-          <div class="setting-item">
+          <div class="setting-item" data-guide="guide-push" data-guide-name="${esc(tr('guide.link.push', 'ServerChan'))}">
             <div><div class="setting-title">${tr('settings.serverchan.title', 'ServerChan推送')}</div><div class="setting-sub">${tr('settings.serverchan.sub', '向你的 Webhook 发送 start/exit/chest；支持 ServerChan、TappoHang 个人链接或本地服务')}</div></div>
             <div class="setting-content" style="flex-wrap:wrap;justify-content:flex-end">
               <span class="muted" style="font-size:12px">${sc.enabled
@@ -8213,7 +8584,7 @@
 
         <div class="section" data-section-id="update">
           <div class="section-title">${tr('settings.section.update', '更新')}</div>
-          <div class="setting-item">
+          <div class="setting-item" data-guide="guide-update" data-guide-name="${esc(tr('guide.link.update', '程序与更新'))}">
             <div><div class="setting-title">${tr('settings.update.channel.title', '更新通道')}</div><div class="setting-sub">${tr('settings.update.channel.sub', '正式版只接收正式版；测试版同时接收正式版和后续测试版')}</div></div>
             <div class="setting-content">
               <select class="select" id="updateChannel" style="width:180px">
@@ -8311,6 +8682,7 @@
       }
     });
     bindSettings();
+    document.getElementById('guideOpenBtn')?.addEventListener('click', () => openNewbieGuide());
     bindColorTriggers(document);
     loadAutoEmoteOptions().catch(() => { });
     const scroller = document.querySelector('.settings-scroll');
@@ -9827,6 +10199,16 @@
         } catch { }
       };
     });
+    document.querySelectorAll('#setGridPosition [data-grid-position]').forEach(btn => {
+      btn.onclick = async () => {
+        const fill = btn.dataset.gridPosition === 'fill';
+        try {
+          await tryCall('settings.set', { gridAutoFill: fill });
+          if (state.boot?.settings) state.boot.settings.gridAutoFill = fill;
+          renderSettings();
+        } catch { }
+      };
+    });
     document.getElementById('setSend')?.addEventListener('click', async () => {
       const uid = val('setUid');
       if (!uid) return toast(tr('login.toastUidRequired', '请输入游戏 UID'), 'err');
@@ -9895,6 +10277,7 @@
       version: '0.1.4',
       disclaimerShown: true,
       uacPromptShown: true,
+      starPromptDue: mode === 'star',
       screens: [
         { deviceName: 'preview-display-1', label: '屏幕 1 · 1920×1080（主屏幕）', primary: true },
         { deviceName: 'preview-display-2', label: '屏幕 2 · 2560×1440', primary: false },
@@ -9938,6 +10321,7 @@
       settings: {
         scale: 0.83,
         opacity: 1,
+        newbieGuideShown: mode !== 'guide',
         remoteScale: 1,
         remoteFollowMain: true,
         remoteOpacity: 1,
@@ -9955,7 +10339,7 @@
         separateBarHotkeys: false,
         allowOverlap: true,
         alignPetsToGrid: false,
-        mainAlignToGrid: true,
+        mainAlignToGrid: false,
         gridAlignRight: true,
         gridSpacing: 8,
         keyBubbleSize: 100,
@@ -10256,6 +10640,8 @@
     init();
     renderChrome();
     renderPage();
+    if (PREVIEW === 'guide') setTimeout(maybeShowNewbieGuide, 300);
+    if (PREVIEW === 'star') setTimeout(maybeShowStarPrompt, 500);
     if (PREVIEW === 'announcement-history') {
       setTimeout(() => {
         const scroller = document.querySelector('.settings-scroll');

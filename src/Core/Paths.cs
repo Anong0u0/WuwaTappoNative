@@ -22,6 +22,8 @@ public static class Paths
     public static string LegacyThemeDir => Path.Combine(Root, "theme");
     public static string ConfigFile => Path.Combine(Root, "config.json");
     public static string StateFile => Path.Combine(Root, "state.json");
+    /// <summary>安装器完成页写入的一次性选项（开机自启）；程序启动时读取后删除。</summary>
+    public static string InstallerOptionsFile => Path.Combine(Root, "installer-options.txt");
     /// <summary>主题预设与轮换状态；独立 JSON，避免塞进 config 大字段。</summary>
     public static string ThemePresetFile => Path.Combine(Root, "theme_presets.json");
     /// <summary>按账号/区服隔离的点击账本，避免重启后未上报点击丢失。</summary>

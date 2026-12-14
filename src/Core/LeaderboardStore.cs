@@ -16,6 +16,8 @@ internal sealed class LeaderboardAccountState
     public string AcceptedDay { get; set; } = "";
     public int AcceptedCount { get; set; }
     public string Risk { get; set; } = "";
+    /// <summary>用户退出后重新启用时置位；下次同步带 rejoin 请求服务端取消隐藏并恢复历史数据。</summary>
+    public bool Rejoin { get; set; }
 }
 
 internal sealed class LeaderboardBoardCache
@@ -57,6 +59,7 @@ internal static class LeaderboardStore
                         AcceptedDay = ReadString(item["acceptedDay"]),
                         AcceptedCount = (int)ReadLong(item["acceptedCount"]),
                         Risk = ReadString(item["risk"]),
+                        Rejoin = ReadBool(item["rejoin"]),
                     };
                 }
             }
@@ -88,6 +91,7 @@ internal static class LeaderboardStore
                     ["acceptedDay"] = state.AcceptedDay ?? "",
                     ["acceptedCount"] = Math.Max(0, state.AcceptedCount),
                     ["risk"] = state.Risk ?? "",
+                    ["rejoin"] = state.Rejoin,
                 };
                 WriteRoot(root);
             }

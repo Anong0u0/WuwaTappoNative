@@ -86,6 +86,9 @@ internal static class Program
             CheckContextMenuDismissBehavior();
             CheckRemoteBlink();
             CheckLeaderboard();
+            CheckNewbieGuide();
+            CheckInstallerOptions();
+            CheckStarPrompt();
             CheckServerChan();
             CheckChestNotificationFilters();
             CheckAdvancedSynthRemoved();
@@ -2885,6 +2888,98 @@ internal static class Program
         Assert(rightNearLeft == new Point(176, -130),
             "Right-aligned grids must still clamp to the last fully visible column on the left.");
 
+        Assert(PetGridLogic.ColumnLeft(wa, 200, 208, 0, true) == 800 &&
+               PetGridLogic.ColumnLeft(wa, 200, 208, 1, true) == 592 &&
+               PetGridLogic.ColumnLeft(wa, 200, 208, 0, false) == 0,
+            "Auto-fill columns must count from the configured left/right grid anchor.");
+        Assert(PetGridLogic.ColumnLeft(wa, 200, 208, 99, false) == 624,
+            "Auto-fill columns must clamp to the last fully visible column.");
+        Assert(PetGridLogic.ColumnIndex(new Rectangle(800, 0, 200, 211), wa, 208, true) == 0 &&
+               PetGridLogic.ColumnIndex(new Rectangle(592, 0, 200, 211), wa, 208, true) == 1 &&
+               PetGridLogic.ColumnIndex(new Rectangle(208, 0, 200, 211), wa, 208, false) == 1,
+            "Auto-fill must order pets by distance from the anchor so the remaining order is preserved.");
+
+        var tall = new Rectangle(0, 0, 1000, 1776);
+        Point Target(List<(int Index, Point VisibleTopLeft)> layout, int index)
+            => layout.First(item => item.Index == index).VisibleTopLeft;
+
+        // Windows 桌面自动排列：从顶部开始逐列向下填满，列放不下就换下一列。
+        var overflowColumn = PetGridLogic.PackColumns(
+            new[]
+            {
+                new Rectangle(800, 0, 200, 200),
+                new Rectangle(800, 208, 200, 200),
+                new Rectangle(800, 416, 200, 200),
+                new Rectangle(800, 624, 200, 200),
+                new Rectangle(800, 832, 200, 200),
+            },
+            wa, new Size(208, 208), true);
+        Assert(overflowColumn.Count == 5 &&
+               overflowColumn.Count(item => item.VisibleTopLeft.X == 800) == 3 &&
+               overflowColumn.Count(item => item.VisibleTopLeft.X == 592) == 2 &&
+               Target(overflowColumn, 3) == new Point(592, 0) &&
+               Target(overflowColumn, 4) == new Point(592, 208),
+            "Auto-fill must fill a column from the top, then continue in the next column toward the anchor.");
+
+        // 满列拖动：第一列 8 只，最后一只移到第二列；第二列顶部补回第一列，整体保持紧凑。
+        var fullColumnBoxes = new List<Rectangle>();
+        for (int row = 0; row < 8; row++) fullColumnBoxes.Add(new Rectangle(800, row * 208, 200, 200));
+        for (int row = 0; row < 7; row++) fullColumnBoxes.Add(new Rectangle(592, row * 208, 200, 200));
+        fullColumnBoxes[7] = new Rectangle(592, 7 * 208, 200, 200);
+        var fullColumn = PetGridLogic.PackColumns(
+            fullColumnBoxes, tall, new Size(208, 208), true);
+        Assert(Target(fullColumn, 8) == new Point(800, 7 * 208),
+            "Moving the bottom pet out of a full column must pull the next column's top into the free slot.");
+        Assert(Target(fullColumn, 7) == new Point(592, 6 * 208) &&
+               fullColumn.Count(item => item.VisibleTopLeft.X == 800) == 8 &&
+               fullColumn.Count(item => item.VisibleTopLeft.X == 592) == 7,
+            "The moved pet must land at the bottom of the second column, with no empty column left behind.");
+
+        // 不允许空列：把一只拖到第三列，但前面列还有位置时会自动排回前面的列。
+        var noEmptyColumn = PetGridLogic.PackColumns(
+            new[]
+            {
+                new Rectangle(800, 0, 200, 200),
+                new Rectangle(800, 208, 200, 200),
+                new Rectangle(176, 416, 200, 200),
+            },
+            wa, new Size(208, 208), true);
+        Assert(noEmptyColumn.Count(item => item.VisibleTopLeft.X == 176) == 0 &&
+               noEmptyColumn.Count(item => item.VisibleTopLeft.X == 800) == 3,
+            "Windows-style auto-arrange must never leave an empty column while a later column has pets.");
+
+        var leftAnchored = PetGridLogic.PackColumns(
+            new[]
+            {
+                new Rectangle(0, 0, 200, 200),
+                new Rectangle(0, 208, 200, 200),
+                new Rectangle(0, 416, 200, 200),
+                new Rectangle(0, 624, 200, 200),
+                new Rectangle(0, 832, 200, 200),
+            },
+            wa, new Size(208, 208), false);
+        Assert(leftAnchored.Count(item => item.VisibleTopLeft.X == 0) == 3 &&
+               leftAnchored.Count(item => item.VisibleTopLeft.X == 208) == 2,
+            "The only difference from Windows is the configurable left/right grid anchor.");
+
+        var clampedTop = PetGridLogic.PackColumns(
+            new[] { new Rectangle(800, 832, 200, 200) },
+            wa, new Size(208, 208), true);
+        Assert(clampedTop.Count == 1 && clampedTop[0].VisibleTopLeft == new Point(800, 0),
+            "A pet dropped near the bottom must snap back into the top-anchored Windows arrangement.");
+
+        var blockedPack = PetGridLogic.PackColumns(
+            new[]
+            {
+                new Rectangle(800, 0, 200, 200),
+                new Rectangle(800, 208, 200, 200),
+            },
+            wa, new Size(208, 208), true,
+            blockers: new[] { new Rectangle(800, 0, 200, 200) });
+        Assert(blockedPack.Count == 2 &&
+               blockedPack.All(item => item.VisibleTopLeft != new Point(800, 0)),
+            "Auto-fill must skip the cell blocked by the main pet instead of stacking onto it.");
+
         string pet = ReadRepoSource("src", "Pet", "PetWindow.cs");
         string config = ReadRepoSource("src", "Core", "Config.cs");
         string panel = ReadRepoSource("src", "Ui", "PanelWindow.cs");
@@ -2912,6 +3007,41 @@ internal static class Program
                pet.Contains("_alignGridItem", StringComparison.Ordinal) &&
                pet.Contains("ToggleMainGridAlignment", StringComparison.Ordinal),
             "The main pet tray menu must expose a main-specific grid-alignment toggle.");
+        Assert(config.Contains("GridAutoFill", StringComparison.Ordinal) &&
+               pet.Contains("AutoFillGridGaps", StringComparison.Ordinal) &&
+               pet.Contains("_cfg.GridAutoFill", StringComparison.Ordinal) &&
+               pet.Contains("QueueAutoFillGridGaps", StringComparison.Ordinal) &&
+               panel.Contains("gridAutoFill", StringComparison.Ordinal),
+            "Grid auto-fill must persist, apply on member removal and be exposed through boot/settings.set.");
+        string onPetMoved = Regex.Match(pet, @"void OnPetMoved\(long id, Point _\)[\s\S]*?\n    \}").Value;
+        string placementRules = Regex.Match(pet, @"void ApplyPlacementRules\(\)[\s\S]*?\n    \}").Value;
+        Assert(pet.Contains("PackColumns", StringComparison.Ordinal) &&
+               onPetMoved.Contains("AutoFillGridGaps", StringComparison.Ordinal) &&
+               placementRules.Contains("AutoFillGridGaps", StringComparison.Ordinal),
+            "Auto-fill must repack like Windows desktop auto-arrange after any drag or layout change.");
+        string remote = ReadRepoSource("src", "Pet", "RemoteCatWindow.cs");
+        string nativeEn = ReadRepoSource("wwwroot", "locales", "native-en.json");
+        Assert(remote.Contains("remote.positionStrategy", StringComparison.Ordinal) &&
+               remote.Contains("PositionStrategyRequested", StringComparison.Ordinal) &&
+               remote.Contains("remote.positionAutoFill", StringComparison.Ordinal) &&
+               pet.Contains("PositionStrategyRequested += SetGridAutoFill", StringComparison.Ordinal) &&
+               pet.Contains("void SetGridAutoFill(bool enabled)", StringComparison.Ordinal) &&
+               nativeEn.Contains("remote.positionStrategy", StringComparison.Ordinal),
+            "The remote pet context menu must expose keep-slot and auto-fill position strategy entries.");
+        Assert(web.Contains("id=\"setGridPosition\"", StringComparison.Ordinal) &&
+               web.Contains("data-grid-position=\"fill\"", StringComparison.Ordinal) &&
+               web.Contains("gridAutoFill", StringComparison.Ordinal) &&
+               i18n.Contains("settings.window.gridPosition.title", StringComparison.Ordinal),
+            "The settings page must expose the keep-slot/auto-fill position strategy.");
+        Assert(web.Contains("id=\"roomPositionSettingsBtn\"", StringComparison.Ordinal) &&
+               web.Contains("openPositionStrategySettings", StringComparison.Ordinal) &&
+               web.Contains("settings-group-flash", StringComparison.Ordinal) &&
+               i18n.Contains("room.positionStrategy.open", StringComparison.Ordinal),
+            "The multiplayer page must link to the pet position group and highlight it.");
+        Assert(web.Contains("body.appendChild(gameModeBox)", StringComparison.Ordinal) &&
+               web.Contains("dataset.groupId === 'window'", StringComparison.Ordinal) &&
+               web.Contains("gameRule", StringComparison.Ordinal),
+            "The game-mode block and its process rules must move to the bottom of the Pet & window group.");
 
         Console.WriteLine("PASS: grid cells use the uniform selection box and the main pet has a dedicated tray toggle.");
     }
@@ -2919,8 +3049,8 @@ internal static class Program
     static void CheckMainGridAndGameModeScale()
     {
         var defaults = new Settings();
-        Assert(defaults.MainAlignToGrid,
-            "Main pet must join grid snapping by default.");
+        Assert(!defaults.MainAlignToGrid,
+            "Main pet must stay out of grid snapping by default.");
         Assert(defaults.GameModeRemoteFollowMainScale && Math.Abs(defaults.GameModeRemoteScale - 1.0) < 0.0001,
             "Game-mode remote size must follow the game-mode main size by default.");
 
@@ -2929,11 +3059,16 @@ internal static class Program
             MainAlignToGrid = false,
             GameModeRemoteFollowMainScale = false,
             GameModeRemoteScale = 9.0,
+            GridAutoFill = true,
         };
         ConfigStore.Save(cfg);
         var loaded = ConfigStore.Load();
         Assert(!loaded.MainAlignToGrid && !loaded.GameModeRemoteFollowMainScale,
             "Main-grid participation and game-mode remote-follow flags must persist.");
+        Assert(loaded.GridAutoFill,
+            "The keep-slot/auto-fill position strategy must persist across restarts.");
+        Assert(!new Settings().GridAutoFill,
+            "Auto-fill must be off by default so existing users keep their positions.");
         Assert(Math.Abs(loaded.GameModeRemoteScale - 2.0) < 0.0001,
             "Game-mode remote size must be clamped to the supported 25%–200% range.");
 
@@ -2970,6 +3105,10 @@ internal static class Program
                i18n.Contains("settings.window.mainAlignGrid.title", StringComparison.Ordinal) &&
                i18n.Contains("settings.window.gameModeCustom.remoteScale.title", StringComparison.Ordinal),
             "Settings UI and i18n must expose main-grid participation and game-mode remote size.");
+        Assert(web.Contains("gridMainParity", StringComparison.Ordinal) &&
+               web.Contains("settings.window.remoteScale.gridLocked", StringComparison.Ordinal) &&
+               i18n.Contains("settings.window.remoteScale.gridLocked", StringComparison.Ordinal),
+            "Remote follow-main must render as a locked, checked option while main grid alignment is on.");
         Assert(pet.Contains("tray.gameModeSuffix", StringComparison.Ordinal) &&
                en.Contains("tray.gameModeSuffix", StringComparison.Ordinal) &&
                en.Contains("tray.mainAlignGrid", StringComparison.Ordinal),
@@ -3650,6 +3789,88 @@ internal static class Program
         Assert(counting.Calls == 0,
             "Declining leaderboard consent must prevent every leaderboard network request.");
 
+        string syncRoot = Path.Combine(Path.GetTempPath(), "wuwa-leaderboard-sync-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(syncRoot);
+        string previousSyncRoot = Paths.Root;
+        Paths.Root = syncRoot;
+        try
+        {
+            var syncCfg = new Settings
+            {
+                UserId = 143765,
+                PlayerId = 103242655,
+                Nickname = "Daniel兔兔",
+                ServerRegion = "cn",
+                LeaderboardConsent = LeaderboardPolicy.AcceptedConsent,
+                LeaderboardConsentScope = identity.Key,
+                LeaderboardApiUrl = "https://leaderboard.invalid",
+            };
+            LeaderboardStore.SaveAccount(new LeaderboardAccountState { Key = identity.Key, Rejoin = true });
+            var syncHandler = new ScriptedHandler(request =>
+            {
+                string path = request.RequestUri?.AbsolutePath ?? "";
+                if (path.EndsWith("/v1/config", StringComparison.Ordinal))
+                    return JsonResponse("{\"schema\":2,\"enabled\":true,\"seasonId\":\"2026-11\",\"seasonResetAtMs\":0,\"luckPriorMean\":3.0}");
+                if (path.EndsWith("/v1/sync", StringComparison.Ordinal))
+                    return JsonResponse("{\"schema\":2,\"accepted\":true,\"token\":\"t\",\"seasonId\":\"2026-11\",\"self\":{\"rank\":7,\"luckScore\":66,\"chestCount\":21},\"boards\":{\"luck\":{\"etag\":\"e\",\"entries\":[]}}}");
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            });
+            using (var syncService = new LeaderboardService(
+                syncCfg, catalog, _ => Task.FromResult(bag), () => 0, syncHandler))
+            {
+                syncService.SyncAsync(force: true, "luck", true).GetAwaiter().GetResult();
+            }
+            Assert(syncHandler.LastBody.Contains("\"rejoin\":true", StringComparison.Ordinal),
+                "Sync must send rejoin for an identity withdrawn from the leaderboard.");
+            var cachedBoard = LeaderboardStore.LoadBoard("cn:luck:2026-11");
+            var cachedJson = JsonNode.Parse(cachedBoard.Payload) as JsonObject;
+            Assert(cachedJson?["self"]?["rank"]?.ToJsonString() == "7"
+                    && cachedJson?["self"]?["luckIndex"]?.ToJsonString() == "66",
+                "Sync top-level self must be merged into the board cache so the rank is not unknown.");
+            Assert(!LeaderboardStore.LoadAccount(identity.Key).Rejoin,
+                "A successful sync must clear the rejoin marker.");
+
+            var withdrawHandler = new ScriptedHandler(request =>
+                (request.RequestUri?.AbsolutePath ?? "").EndsWith("/v1/withdraw", StringComparison.Ordinal)
+                    ? JsonResponse("{\"schema\":1,\"ok\":true,\"hidden\":true}")
+                    : new HttpResponseMessage(HttpStatusCode.NotFound));
+            using (var withdrawService = new LeaderboardService(
+                syncCfg, catalog, _ => Task.FromResult(bag), () => 0, withdrawHandler))
+            {
+                withdrawService.WithdrawAsync().GetAwaiter().GetResult();
+            }
+            var afterWithdraw = LeaderboardStore.LoadAccount(identity.Key);
+            Assert(afterWithdraw.Token == "t" && afterWithdraw.Rejoin,
+                "Withdraw must keep the valid leaderboard token for re-enable and prime rejoin.");
+
+            var probeCfg = new Settings
+            {
+                UserId = 143765,
+                PlayerId = 103242655,
+                Nickname = "Daniel兔兔",
+                ServerRegion = "cn",
+                LeaderboardApiUrl = "https://leaderboard.invalid",
+            };
+            var probeHandler = new ScriptedHandler(request =>
+                (request.RequestUri?.AbsolutePath ?? "").EndsWith("/v1/me/status", StringComparison.Ordinal)
+                    ? JsonResponse("{\"schema\":1,\"found\":true,\"state\":\"hidden\"}")
+                    : new HttpResponseMessage(HttpStatusCode.NotFound));
+            using (var probeService = new LeaderboardService(
+                probeCfg, catalog, _ => Task.FromResult(bag), () => 0, probeHandler))
+            {
+                Assert(probeService.TryInferConsentAsync().GetAwaiter().GetResult(),
+                    "A hidden server identity must be recognized during login consent recovery.");
+            }
+            Assert(probeCfg.LeaderboardConsent == LeaderboardPolicy.DeclinedConsent
+                    && LeaderboardStore.LoadAccount(identity.Key).Rejoin,
+                "A hidden identity must stay declined until the user re-enables, with rejoin primed.");
+        }
+        finally
+        {
+            Paths.Root = previousSyncRoot;
+            try { Directory.Delete(syncRoot, true); } catch { }
+        }
+
         string app = ReadRepoSource("wwwroot", "app.js");
         string i18n = ReadRepoSource("wwwroot", "i18n.js");
         string panel = ReadRepoSource("src", "Ui", "PanelWindow.cs");
@@ -3680,7 +3901,236 @@ internal static class Program
                 && i18n.Contains("'leaderboard.luckScale'", StringComparison.Ordinal),
             "Dictionaries and leaderboard UI must expose the probability-based luck index and help.");
 
+        string serviceSource = ReadRepoSource("src", "Core", "LeaderboardService.cs");
+        string storeSource = ReadRepoSource("src", "Core", "LeaderboardStore.cs");
+        Assert(serviceSource.Contains("v1/me/status", StringComparison.Ordinal)
+                && serviceSource.Contains("ProbeEnrollmentAsync", StringComparison.Ordinal)
+                && serviceSource.Contains("LeaderboardEnrollmentState.Hidden", StringComparison.Ordinal),
+            "Leaderboard must probe server enrollment state after login and distinguish hidden identities.");
+        Assert(serviceSource.Contains("rejoin: account.Rejoin", StringComparison.Ordinal)
+                && serviceSource.Contains("account.Rejoin = false", StringComparison.Ordinal)
+                && serviceSource.Contains("Rejoin = true", StringComparison.Ordinal),
+            "Leaderboard sync must send rejoin only for withdrawn identities and clear the marker on success.");
+        Assert(serviceSource.Contains("payload[\"self\"] = self", StringComparison.Ordinal)
+                && storeSource.Contains("[\"rejoin\"]", StringComparison.Ordinal),
+            "Sync self must be merged into the board cache and the rejoin marker persisted.");
+        Assert(panel.Contains("return await _app.Leaderboard.SyncAsync(", StringComparison.Ordinal),
+            "Re-enabling leaderboard consent must trigger an immediate sync instead of only refreshing status.");
+
         Console.WriteLine("PASS: dual UID identity, monthly luck policy, ledger/cache/payload privacy and leaderboard wiring.");
+    }
+
+    static void CheckNewbieGuide()
+    {
+        var defaults = new Settings();
+        Assert(!defaults.NewbieGuideShown,
+            "A fresh install must start with the newbie guide unseen.");
+
+        string config = ReadRepoSource("src", "Core", "Config.cs");
+        string panel = ReadRepoSource("src", "Ui", "PanelWindow.cs");
+        string app = ReadRepoSource("wwwroot", "app.js");
+        string css = ReadRepoSource("wwwroot", "style.css");
+        string i18n = ReadRepoSource("wwwroot", "i18n.js");
+        Assert(config.Contains("NewbieGuideShown", StringComparison.Ordinal)
+                && panel.Contains("newbieGuideShown = _app.Cfg.NewbieGuideShown", StringComparison.Ordinal)
+                && panel.Contains("case \"newbieGuideShown\"", StringComparison.Ordinal)
+                && panel.Contains("case \"ui.newbieGuideShown\"", StringComparison.Ordinal),
+            "Boot/settings.set must expose and persist the newbie-guide seen flag.");
+        Assert(app.Contains("guideOpenBtn", StringComparison.Ordinal)
+                && app.Contains("maybeShowNewbieGuide", StringComparison.Ordinal)
+                && app.Contains("openNewbieGuide", StringComparison.Ordinal)
+                && app.Contains("newbieGuideShown", StringComparison.Ordinal)
+                && app.Contains("settings.guide.open", StringComparison.Ordinal),
+            "Settings must expose the guide button and the first-run auto popup.");
+        string[] anchors =
+        {
+            "guide-account", "guide-window", "guide-grid", "guide-main-grid",
+            "guide-accessory", "guide-keyboard", "guide-hotkeys", "guide-room",
+            "guide-notify", "guide-push", "guide-theme", "guide-obs",
+            "guide-gamemode", "guide-update",
+        };
+        Assert(Array.TrueForAll(anchors, anchor =>
+                app.Contains($"data-guide=\"{anchor}\"", StringComparison.Ordinal)),
+            "Every guide deep link must have a stable data-guide anchor in the settings markup.");
+        Assert(css.Contains(".newbie-guide", StringComparison.Ordinal)
+                && css.Contains(".guide-target-flash", StringComparison.Ordinal)
+                && i18n.Contains("'guide.page1.title'", StringComparison.Ordinal)
+                && i18n.Contains("'guide.page6.title'", StringComparison.Ordinal)
+                && i18n.Contains("'settings.guide.open'", StringComparison.Ordinal),
+            "Guide modal styles and zh/en/ja strings must be present.");
+
+        // Regression: scrollIntoView also scrolls html/body and drags the whole window chrome.
+        Assert(!app.Contains("scrollIntoView(", StringComparison.Ordinal)
+                && app.Contains("scrollSettingsElementIntoView", StringComparison.Ordinal)
+                && app.Contains("document.addEventListener('scroll'", StringComparison.Ordinal),
+            "Guide/settings deep links must scroll only .settings-scroll and keep document scroll pinned.");
+        Assert(css.Contains("overflow: clip", StringComparison.Ordinal)
+                && css.Contains(".guide-body { min-height: 0;", StringComparison.Ordinal)
+                && css.Contains("overscroll-behavior: contain", StringComparison.Ordinal),
+            "html/body must not scroll and inner scroll containers must contain overscroll.");
+        Assert(ReadRepoSource("AGENTS.md").Contains("禁止使用 `scrollIntoView`", StringComparison.Ordinal),
+            "Project rules must keep the no-scrollIntoView / no-document-scroll constraint.");
+
+        Console.WriteLine("PASS: newbie guide button, first-run popup and settings deep links.");
+    }
+
+    static void CheckInstallerOptions()
+    {
+        string installer = ReadRepoSource("installer", "WuwatappoNative.iss");
+        string paths = ReadRepoSource("src", "Core", "Paths.cs");
+        string autoStart = ReadRepoSource("src", "Core", "AutoStart.cs");
+        string app = ReadRepoSource("src", "App.cs");
+
+        Assert(installer.Contains("AutoStartCheck.Caption := '开机自动启动'", StringComparison.Ordinal)
+                && installer.Contains("DesktopIconCheck.Caption := '添加到桌面快捷方式'", StringComparison.Ordinal)
+                && installer.Contains("AutoStartCheck.Checked := True", StringComparison.Ordinal)
+                && installer.Contains("DesktopIconCheck.Checked := False", StringComparison.Ordinal),
+            "The finished page must offer auto-start (default on) and a desktop shortcut (default off).");
+        Assert(installer.Contains("LaunchAppCheck.Caption := '安装完成后启动", StringComparison.Ordinal)
+                && installer.Contains("LaunchAppCheck.Left := AutoStartCheck.Left", StringComparison.Ordinal)
+                && installer.Contains("LaunchAppCheck.Width := AutoStartCheck.Width", StringComparison.Ordinal)
+                && installer.Contains("LaunchAppCheck.Top := OptionsTop + ScaleY(56)", StringComparison.Ordinal)
+                && installer.Contains("DesktopIconCheck.Left := AutoStartCheck.Left", StringComparison.Ordinal)
+                && installer.Contains("DesktopIconCheck.Top := OptionsTop + ScaleY(28)", StringComparison.Ordinal)
+                && installer.Contains("LaunchAppCheck.Checked then", StringComparison.Ordinal)
+                && !installer.Contains("[Run]", StringComparison.Ordinal),
+            "All three finished-page options must share one checkbox control with the same left/width and even spacing.");
+        Assert(installer.Contains("CreateShellLink(", StringComparison.Ordinal)
+                && !installer.Contains(@"Name: ""{autodesktop}\{#MyAppName}""; Filename:", StringComparison.Ordinal)
+                && installer.Contains("[UninstallDelete]", StringComparison.Ordinal)
+                && installer.Contains("SetDesktopShortcut(DesktopIconCheck.Checked)", StringComparison.Ordinal),
+            "The desktop shortcut must only be created when selected and must be removed on uninstall.");
+        Assert(installer.Contains("installer-options.txt", StringComparison.Ordinal)
+                && installer.Contains("SetAutoStart(True)", StringComparison.Ordinal)
+                && paths.Contains("InstallerOptionsFile", StringComparison.Ordinal)
+                && autoStart.Contains("ConsumeInstallerChoice", StringComparison.Ordinal)
+                && app.Contains("AutoStart.ConsumeInstallerChoice", StringComparison.Ordinal),
+            "The installer's auto-start choice must be persisted and consumed once by the app.");
+        Assert(installer.Contains("function PrepareToInstall(var NeedsRestart: Boolean): String;", StringComparison.Ordinal)
+                && installer.Contains("function NextButtonClick(CurPageID: Integer): Boolean;", StringComparison.Ordinal)
+                && installer.Contains("IsUnsafeInstallDir", StringComparison.Ordinal)
+                && installer.Contains("WizardDirValue", StringComparison.Ordinal)
+                && installer.Contains("磁盘根目录", StringComparison.Ordinal)
+                && !installer.Contains("Type: filesandordirs", StringComparison.Ordinal)
+                && !installer.Contains(@"Name: ""{app}""", StringComparison.Ordinal),
+            "The installer must reject drive/system roots and never recursively delete the install directory.");
+
+        string previousRoot = Paths.Root;
+        string root = Path.Combine(Path.GetTempPath(), "wuwa-installer-options-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Paths.Root = root;
+            Directory.CreateDirectory(root);
+            File.WriteAllText(Paths.InstallerOptionsFile, "1");
+            Assert(AutoStart.ConsumeInstallerChoice(false),
+                "Marker 1 must enable auto-start even when the saved config is false.");
+            Assert(!File.Exists(Paths.InstallerOptionsFile),
+                "The installer auto-start marker must be consumed only once.");
+            File.WriteAllText(Paths.InstallerOptionsFile, "0");
+            Assert(!AutoStart.ConsumeInstallerChoice(true),
+                "Marker 0 must disable auto-start even when the saved config is true.");
+            Assert(AutoStart.ConsumeInstallerChoice(true),
+                "A missing marker must keep the saved auto-start choice.");
+        }
+        finally
+        {
+            Paths.Root = previousRoot;
+            try { Directory.Delete(root, true); } catch { }
+        }
+
+        Console.WriteLine("PASS: installer finished-page auto-start and desktop shortcut options.");
+    }
+
+    static void CheckStarPrompt()
+    {
+        var defaults = new Settings();
+        Assert(defaults.StarPromptUseDays == 0
+                && !defaults.StarPromptDone
+                && !defaults.StarPromptUpgradeChecked
+                && defaults.StarPromptLastUseDate == "",
+            "A fresh install must start with the Star prompt dormant.");
+
+        var cfg = new Settings();
+        var day1 = new DateTime(2026, 12, 14, 9, 0, 0);
+        Assert(StarPromptPolicy.RecordUse(cfg, day1)
+                && cfg.StarPromptUseDays == 1
+                && !StarPromptPolicy.IsDue(cfg),
+            "The first usage day must not show the Star prompt.");
+        Assert(!StarPromptPolicy.RecordUse(cfg, day1.AddHours(8))
+                && cfg.StarPromptUseDays == 1,
+            "Multiple launches on the same day must count as one usage day.");
+        Assert(StarPromptPolicy.RecordUse(cfg, day1.AddDays(1))
+                && cfg.StarPromptUseDays == 2
+                && StarPromptPolicy.IsDue(cfg),
+            "Using the app on the second day must make the Star prompt due.");
+        cfg.StarPromptDone = true;
+        Assert(!StarPromptPolicy.IsDue(cfg),
+            "A handled Star prompt must never show again.");
+
+        var fresh = new Settings();
+        StarPromptPolicy.Bootstrap(fresh, existingInstall: false, day1);
+        Assert(fresh.StarPromptUpgradeChecked
+                && fresh.StarPromptUseDays == 1
+                && !StarPromptPolicy.IsDue(fresh),
+            "A fresh install must still wait for the second usage day.");
+
+        var upgraded = new Settings();
+        StarPromptPolicy.Bootstrap(upgraded, existingInstall: true, day1);
+        Assert(upgraded.StarPromptUpgradeChecked
+                && upgraded.StarPromptUseDays >= StarPromptPolicy.RequiredUseDays
+                && StarPromptPolicy.IsDue(upgraded),
+            "An existing install must see the Star prompt on its first launch after upgrading.");
+        // 关闭面板/重启但没有点击按钮：不能算已处理，必须继续出现。
+        StarPromptPolicy.Bootstrap(upgraded, existingInstall: true, day1.AddHours(6));
+        Assert(StarPromptPolicy.IsDue(upgraded),
+            "Closing the panel without clicking must keep the upgrade prompt.");
+        StarPromptPolicy.Bootstrap(upgraded, existingInstall: true, day1.AddDays(1));
+        Assert(StarPromptPolicy.IsDue(upgraded),
+            "Restarting without clicking must keep the Star prompt.");
+        upgraded.StarPromptDone = true;
+        Assert(!StarPromptPolicy.IsDue(upgraded),
+            "Only a manual button click may suppress the Star prompt.");
+
+        var future = new Settings { StarPromptUpgradeChecked = true };
+        StarPromptPolicy.Bootstrap(future, existingInstall: true, day1);
+        Assert(future.StarPromptUseDays == 1 && !StarPromptPolicy.IsDue(future),
+            "Later upgrades must not force the Star prompt again.");
+
+        string config = ReadRepoSource("src", "Core", "Config.cs");
+        string app = ReadRepoSource("src", "App.cs");
+        string panel = ReadRepoSource("src", "Ui", "PanelWindow.cs");
+        string web = ReadRepoSource("wwwroot", "app.js");
+        string css = ReadRepoSource("wwwroot", "style.css");
+        string i18n = ReadRepoSource("wwwroot", "i18n.js");
+        Assert(config.Contains("StarPromptUseDays", StringComparison.Ordinal)
+                && config.Contains("StarPromptLastUseDate", StringComparison.Ordinal)
+                && config.Contains("StarPromptDone", StringComparison.Ordinal)
+                && config.Contains("StarPromptUpgradeChecked", StringComparison.Ordinal)
+                && app.Contains("StarPromptPolicy.Bootstrap", StringComparison.Ordinal)
+                && app.Contains("System.IO.File.Exists(Paths.ConfigFile)", StringComparison.Ordinal)
+                && app.Contains("existingInstall", StringComparison.Ordinal)
+                && panel.Contains("starPromptDue = StarPromptPolicy.IsDue", StringComparison.Ordinal)
+                && panel.Contains(@"case ""ui.starPromptDone""", StringComparison.Ordinal),
+            "Boot/config must track usage days, upgrade state and expose the Star prompt once.");
+        Assert(web.Contains("maybeShowStarPrompt", StringComparison.Ordinal)
+                && web.Contains("如果这个项目可以帮到你，希望在Github上收到你的Star哦", StringComparison.Ordinal)
+                && web.Contains("starPrompt.text", StringComparison.Ordinal)
+                && web.Contains("ui.starPromptDone", StringComparison.Ordinal)
+                && web.Contains("https://github.com/DanielToyama/WuwaTappoNative", StringComparison.Ordinal)
+                && web.Contains("https://space.bilibili.com/1333478733/", StringComparison.Ordinal)
+                && web.Contains("guide.page6.thanks", StringComparison.Ordinal)
+                && web.Contains("newbieGuidePage", StringComparison.Ordinal)
+                && web.Contains("start == null ? state.newbieGuidePage : start", StringComparison.Ordinal)
+                && web.Contains("addEventListener('click', () => openNewbieGuide())", StringComparison.Ordinal),
+            "Guide social links, session page memory and the Star banner must be wired.");
+        Assert(css.Contains(".star-prompt", StringComparison.Ordinal)
+                && css.Contains(".guide-social", StringComparison.Ordinal)
+                && i18n.Contains("'starPrompt.text'", StringComparison.Ordinal)
+                && i18n.Contains("'starPrompt.dismiss'", StringComparison.Ordinal)
+                && i18n.Contains("'guide.page6.thanks'", StringComparison.Ordinal),
+            "Star banner and guide social blocks must have styles and translations.");
+
+        Console.WriteLine("PASS: star prompt timing, social links and guide session memory.");
     }
 
     static void CheckHiddenMemberVisibility()
@@ -4570,6 +5020,27 @@ internal static class Program
         var field = target.GetType().GetField(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
         if (field == null) throw new InvalidOperationException("Field not found: " + name);
         field.SetValue(target, value);
+    }
+
+    static HttpResponseMessage JsonResponse(string json) =>
+        new(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+
+    sealed class ScriptedHandler : HttpMessageHandler
+    {
+        readonly Func<HttpRequestMessage, HttpResponseMessage> _respond;
+        public string LastBody { get; private set; } = "";
+
+        public ScriptedHandler(Func<HttpRequestMessage, HttpResponseMessage> respond)
+        {
+            _respond = respond;
+        }
+
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            LastBody = request.Content == null ? "" : await request.Content.ReadAsStringAsync(cancellationToken);
+            return _respond(request);
+        }
     }
 
     sealed class CapturingHandler : HttpMessageHandler

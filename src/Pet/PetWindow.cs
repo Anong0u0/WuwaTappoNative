@@ -52,6 +52,8 @@ public sealed class PetWindow : Form
     bool _multiSelectClickPending;
     long _multiSelectClickId = SelfSelectionId;
     bool _multiSelectClickWasSelected;
+    // 自动补位排队标记：批量移除成员时只补一次位。
+    bool _autoFillGridQueued;
 
     PetFrames _frames;
     Image _alphaBottomImage;
@@ -939,17 +941,32 @@ public sealed class PetWindow : Form
         {
             // 只有真正移动过才贴边；整组共用一个偏移，避免各吸各的拆散队形。
             SnapGroupToWorkingArea(Cursor.Position);
-            // 网格模式下再按各自最近格子吸附；主角选中且参与网格时会先于联机角色落格。
-            SnapSelectedPetsToGrid();
-            if (_selfSelected)
+            if (_cfg.AlignPetsToGrid && _cfg.GridAutoFill)
             {
-                _cfg.PetX = Left;
-                _cfg.PetY = Top;
+                // 自动补位：松手后按 Windows 桌面自动排列重新压紧。
+                if (_selfSelected) SnapMainToGrid();
+                if (_selfSelected)
+                {
+                    _cfg.PetX = Left;
+                    _cfg.PetY = Top;
+                }
+                AutoFillGridGaps();
+                Save();
             }
-            foreach (var id in _selectedCatIds)
-                if (TryGetPetWindow(id, out var cat))
-                    SavePetPosition(id, cat, custom: true);
-            Save();
+            else
+            {
+                // 网格模式下再按各自最近格子吸附；主角选中且参与网格时会先于联机角色落格。
+                SnapSelectedPetsToGrid();
+                if (_selfSelected)
+                {
+                    _cfg.PetX = Left;
+                    _cfg.PetY = Top;
+                }
+                foreach (var id in _selectedCatIds)
+                    if (TryGetPetWindow(id, out var cat))
+                        SavePetPosition(id, cat, custom: true);
+                Save();
+            }
             GeometryChanged?.Invoke();
             if (!_cfg.AlignPetsToGrid && !_cfg.AllowOverlap) ResolveOverlaps();
         }
@@ -1120,6 +1137,12 @@ public sealed class PetWindow : Form
     void OnPetMoved(long id, Point _)
     {
         if (!TryGetPetWindow(id, out var cat)) return;
+        if (_cfg.AlignPetsToGrid && _cfg.GridAutoFill)
+        {
+            // 自动补位 = Windows 桌面自动排列：松手后按落点重新排队，空位由后面的桌宠补上。
+            AutoFillGridGaps();
+            return;
+        }
         if (_cfg.AlignPetsToGrid) SnapPetToGrid(cat);
         SavePetPosition(id, cat, custom: true);
         Save();
@@ -1646,7 +1669,9 @@ public sealed class PetWindow : Form
                     _dragOrigin.Y + (Cursor.Position.Y - _dragCursor.Y));
                 if (finalTarget != Location) Location = finalTarget;
                 Location = SnapToWorkingArea(Location, Cursor.Position);
-                SnapMainToGrid();
+                bool mainSnapped = SnapMainToGrid();
+                // 自动补位：主角换了格子后，联机角色也要重新排队让出/填上位置。
+                if (mainSnapped && _cfg.GridAutoFill) AutoFillGridGaps();
                 _moveReset.Stop();
                 SetBody(1);
             }
@@ -2057,7 +2082,7 @@ public sealed class PetWindow : Form
         foreach (var cat in AllPetWindows())
         {
             cat.SetMirrored(IsMemberMirrored(cat.MemberId));
-            cat.SetGridAlignment(_cfg.AlignPetsToGrid);
+            cat.SetGridAlignment(_cfg.AlignPetsToGrid, _cfg.GridAutoFill);
             cat.EdgeSnapEnabled = _cfg.SnapToScreenEdges;
             cat.SetBlinkEnabled(_cfg.BlinkOtherPets);
         }
@@ -3640,7 +3665,7 @@ public sealed class PetWindow : Form
                 bool topmostChanged = existing.SetWindowOptions(EffectiveRemoteOpacity, _cfg.HoverFade, _cfg.ClickThrough, _cfg.Topmost, _cfg.HoverFadeOpacity);
                 existing.SetRemoteStyle(EffectiveRemoteScale, EffectiveRemoteOpacity, _cfg.RemoteNameScale);
                 existing.SetBarVisible(!_cfg.HideRemoteBars);
-                existing.SetGridAlignment(_cfg.AlignPetsToGrid);
+                existing.SetGridAlignment(_cfg.AlignPetsToGrid, _cfg.GridAutoFill);
                 existing.EdgeSnapEnabled = _cfg.SnapToScreenEdges;
                 var theme = ThemeBarColors();
                 existing.SetTheme(theme.bar, theme.text);
@@ -3665,7 +3690,8 @@ public sealed class PetWindow : Form
                 cat.HideRequested += OnCatHideRequested;
                 cat.MirrorRequested += (id, mirrored) => SetMemberMirrored(id, mirrored);
                 cat.GridAlignmentRequested += ToggleGridAlignment;
-                cat.SetGridAlignment(_cfg.AlignPetsToGrid);
+                cat.PositionStrategyRequested += SetGridAutoFill;
+                cat.SetGridAlignment(_cfg.AlignPetsToGrid, _cfg.GridAutoFill);
             cat.EdgeSnapEnabled = _cfg.SnapToScreenEdges;
                 cat.Location = PlaceNewCat(id);
                 cat.DragStarted += OnCatDragStarted;
@@ -3689,6 +3715,8 @@ public sealed class PetWindow : Form
                         SetWindowPos(cat.Handle, Handle, 0, 0, 0, 0, SwpNoSize | SwpNoMove | SwpNoActivate);
                     QueueRestackPetWindows();
                 }
+                // 自动补位：新成员进入队列后整组重新压紧，避免它停在默认位留下空档。
+                QueueAutoFillGridGaps();
             }
         }
     }
@@ -3777,7 +3805,7 @@ public sealed class PetWindow : Form
             bool topmostChanged = existing.SetWindowOptions(EffectiveRemoteOpacity, _cfg.HoverFade, _cfg.ClickThrough, _cfg.Topmost, _cfg.HoverFadeOpacity);
             existing.SetRemoteStyle(EffectiveRemoteScale, EffectiveRemoteOpacity, _cfg.RemoteNameScale);
             existing.SetBarVisible(CompanionBarVisible(companion));
-            existing.SetGridAlignment(_cfg.AlignPetsToGrid);
+            existing.SetGridAlignment(_cfg.AlignPetsToGrid, _cfg.GridAutoFill);
             existing.EdgeSnapEnabled = _cfg.SnapToScreenEdges;
             var theme = ThemeBarColors();
             existing.SetTheme(theme.bar, theme.text);
@@ -3809,7 +3837,8 @@ public sealed class PetWindow : Form
             cat.MirrorRequested += (memberId, mirrored) => SetMemberMirrored(memberId, mirrored);
             cat.LocalHideRequested += OnCompanionHideRequested;
             cat.GridAlignmentRequested += ToggleGridAlignment;
-            cat.SetGridAlignment(_cfg.AlignPetsToGrid);
+            cat.PositionStrategyRequested += SetGridAutoFill;
+            cat.SetGridAlignment(_cfg.AlignPetsToGrid, _cfg.GridAutoFill);
             cat.EdgeSnapEnabled = _cfg.SnapToScreenEdges;
             cat.Location = PlaceNewCompanion(companion);
             cat.DragStarted += OnCatDragStarted;
@@ -4519,6 +4548,85 @@ public sealed class PetWindow : Form
         if (mainMoved) GeometryChanged?.Invoke();
     }
 
+    /// <summary>
+    /// 自动补位：Windows 桌面自动排列。从对齐点开始逐列向下填满，再换下一列；
+    /// 拖动落点决定它在队列中的新位置，其他桌宠依次补位，不留空列/空位。
+    /// 主角不参与排列，但会占用格子，避免联机角色叠到主角头上。
+    /// </summary>
+    public void AutoFillGridGaps()
+    {
+        if (!_cfg.AlignPetsToGrid || !_cfg.GridAutoFill) return;
+        if (IsDisposed || Disposing) return;
+        // 主动离开房间/隐藏全部成员时不需要补位，避免把即将销毁的窗口位置也收拢掉。
+        if (_cfg.HideOtherPets || _room.IsLeavingIntentionally) return;
+        float s = RemoteScaleFactor;
+        int head = (int)Math.Round(RemoteCatWindow.Headroom * s);
+        int side = Math.Max(1, (int)Math.Round(RemoteCatWindow.CatSize * s));
+        int gap = Math.Max(0, (int)Math.Round(Math.Clamp(_cfg.GridSpacing, 0, 48) * s));
+        var cell = PetGridLogic.CellSize(new Size(side, side), gap);
+
+        // 先收齐所有可见桌宠；顺序稍后按它们当前的位置计算。
+        var all = new List<RemoteCatWindow>();
+        foreach (long id in _cats.Keys.OrderBy(id => id))
+            if (_cats.TryGetValue(id, out var cat) && cat != null && !cat.IsDisposed && cat.Visible)
+                all.Add(cat);
+        foreach (var companion in _cfg.Companions ?? new List<CompanionPet>())
+        {
+            if (companion == null || companion.SyntheticId >= 0 || companion.Hidden) continue;
+            if (_companionCats.TryGetValue(companion.SyntheticId, out var cat) &&
+                cat != null && !cat.IsDisposed && cat.Visible)
+                all.Add(cat);
+        }
+        if (all.Count == 0) return;
+
+        // 多显示器时只在本屏内排队，避免把另一块屏幕上的桌宠拽过来。
+        var groups = new Dictionary<Rectangle, List<RemoteCatWindow>>();
+        foreach (var cat in all)
+        {
+            var wa = Screen.FromRectangle(CatGridRect(cat)).WorkingArea;
+            if (!groups.TryGetValue(wa, out var list))
+                groups[wa] = list = new List<RemoteCatWindow>();
+            list.Add(cat);
+        }
+
+        // 主角不参与补位，但要当作障碍：否则右对齐排队会把第一只联机角色排到主角头上。
+        var mainBox = Visible && !_hiddenByHotkey && !IsDisposed ? MainCatGridRect() : Rectangle.Empty;
+        bool changed = false;
+        foreach (var pair in groups)
+        {
+            var wa = pair.Key;
+            var blockers = new List<Rectangle>();
+            if (!mainBox.IsEmpty && Screen.FromRectangle(mainBox).WorkingArea == wa)
+                blockers.Add(mainBox);
+
+            var cats = pair.Value;
+            var boxes = cats.Select(CatGridRect).ToList();
+            foreach (var (index, visibleTopLeft) in
+                PetGridLogic.PackColumns(boxes, wa, cell, _cfg.GridAlignRight, blockers))
+            {
+                var cat = cats[index];
+                var target = new Point(visibleTopLeft.X, visibleTopLeft.Y - head);
+                if (cat.Location == target) continue;
+                cat.Location = target;
+                SavePetPosition(cat.MemberId, cat, custom: false);
+                changed = true;
+            }
+        }
+        if (changed) Save();
+    }
+
+    /// <summary>批量移除成员时合并成一次补位，避免逐个 BeginInvoke 反复移动剩余桌宠。</summary>
+    void QueueAutoFillGridGaps()
+    {
+        if (_autoFillGridQueued) return;
+        _autoFillGridQueued = true;
+        Safe(() =>
+        {
+            _autoFillGridQueued = false;
+            AutoFillGridGaps();
+        });
+    }
+
     /// <summary>整组拖动结束前只吸附本次选中的桌宠，保持未选中桌宠不动。</summary>
     void SnapSelectedPetsToGrid()
     {
@@ -4539,14 +4647,14 @@ public sealed class PetWindow : Form
         if (changed) Save();
         foreach (var cat in AllPetWindows())
         {
-            cat.SetGridAlignment(enabled);
+            cat.SetGridAlignment(enabled, _cfg.GridAutoFill);
             cat.EdgeSnapEnabled = _cfg.SnapToScreenEdges;
         }
         if (enabled && snapExisting)
         {
             // 开启网格时可能需要把主角尺寸同步到联机角色，必须走完整 ApplySettings 而不是只吸附。
             if (_cfg.MainAlignToGrid) ApplySettings();
-            else SnapPetsToGrid();
+            else ApplyPlacementRules();
             NotifySettingsChanged();
             return;
         }
@@ -4556,6 +4664,19 @@ public sealed class PetWindow : Form
 
     void ToggleGridAlignment()
         => SetPetsGridAlignment(!_cfg.AlignPetsToGrid, snapExisting: true);
+
+    /// <summary>联机角色右键菜单“位置策略”：false = 保留原位，true = 自动补位。</summary>
+    void SetGridAutoFill(bool enabled)
+    {
+        if (_cfg.GridAutoFill == enabled) return;
+        _cfg.GridAutoFill = enabled;
+        Save();
+        foreach (var cat in AllPetWindows())
+            cat.SetGridAlignment(_cfg.AlignPetsToGrid, enabled);
+        if (_cfg.AlignPetsToGrid) ApplyPlacementRules();
+        RefreshMenu();
+        NotifySettingsChanged();
+    }
 
     /// <summary>
     /// 主角右键菜单：开启后主角也吸附网格；若网格原本关闭则一并开启。
@@ -4576,7 +4697,7 @@ public sealed class PetWindow : Form
         _cfg.AlignPetsToGrid = true;
         foreach (var cat in AllPetWindows())
         {
-            cat.SetGridAlignment(true);
+            cat.SetGridAlignment(true, _cfg.GridAutoFill);
             cat.EdgeSnapEnabled = _cfg.SnapToScreenEdges;
         }
         Save();
@@ -4587,8 +4708,25 @@ public sealed class PetWindow : Form
     /// <summary>网格对齐优先于自动避让；关闭网格后才执行重叠挪位。</summary>
     void ApplyPlacementRules()
     {
-        if (_cfg.AlignPetsToGrid) SnapPetsToGrid();
-        else if (!_cfg.AllowOverlap) ResolveOverlaps();
+        if (!_cfg.AlignPetsToGrid)
+        {
+            if (!_cfg.AllowOverlap) ResolveOverlaps();
+            return;
+        }
+        if (_cfg.GridAutoFill)
+        {
+            // 自动补位：主角先落格，再让联机角色按固定队列整组压紧；任何布局变化都走这里。
+            if (SnapMainToGrid())
+            {
+                _cfg.PetX = Left;
+                _cfg.PetY = Top;
+                Save();
+                GeometryChanged?.Invoke();
+            }
+            AutoFillGridGaps();
+            return;
+        }
+        SnapPetsToGrid();
     }
 
     void UpdateCatScales()
@@ -4924,6 +5062,8 @@ public sealed class PetWindow : Form
             cat.Dispose();
             // 删除窗口不会在剩余桌宠之间留下 z-order 空洞，不需要重排。
             FlushPendingZOrderRestack();
+            // 自动补位：成员离开/隐藏后把同一排剩下的桌宠向对齐点贴齐（保留原位模式内部直接返回）。
+            QueueAutoFillGridGaps();
         }
     }
 

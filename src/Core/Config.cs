@@ -139,12 +139,17 @@ public sealed class Settings
     /// <summary>联机角色和自定义伙伴拖动后吸附到虚拟网格。</summary>
     public bool AlignPetsToGrid { get; set; }
     /// <summary>
-    /// 主角是否也参与网格吸附，默认开启。开启后主角与联机角色必须保持相同大小，
+    /// 主角是否也参与网格吸附，默认关闭。开启后主角与联机角色必须保持相同大小，
     /// 仅在游戏模式自定义生效期间临时解除（游戏模式会临时覆盖主角尺寸）。
     /// </summary>
-    public bool MainAlignToGrid { get; set; } = true;
+    public bool MainAlignToGrid { get; set; }
     /// <summary>网格横向对齐点：true = 从屏幕右侧开始，false = 从左侧开始。</summary>
     public bool GridAlignRight { get; set; } = true;
+    /// <summary>
+    /// 网格位置策略：false = 保留原位（默认，成员离开后空位保持），
+    /// true = 自动补位（同一排剩下的桌宠向网格对齐点方向贴齐）。
+    /// </summary>
+    public bool GridAutoFill { get; set; }
     /// <summary>网格占位区在选中框之外额外留出的间距（逻辑像素）。</summary>
     public int GridSpacing { get; set; } = 8;
     /// <summary>联机桌宠排列方向：horizontal = 底部横向，vertical = 右侧纵向。</summary>
@@ -301,6 +306,16 @@ public sealed class Settings
     public Dictionary<string, string> Hotkeys { get; set; } = new();
     /// <summary>首次启动的免责声明是否已经确认过。</summary>
     public bool DisclaimerShown { get; set; }
+    /// <summary>首次安装的新手指引是否已经看过；关闭/跳过/完成时置为 true。</summary>
+    public bool NewbieGuideShown { get; set; }
+    /// <summary>Star 提示：已计入的使用天数（按本地自然日去重）。</summary>
+    public int StarPromptUseDays { get; set; }
+    /// <summary>Star 提示：上次计入使用天数的本地日期（yyyy-MM-dd）。</summary>
+    public string StarPromptLastUseDate { get; set; } = "";
+    /// <summary>Star 提示已处理（点了跳转或不再提示）。</summary>
+    public bool StarPromptDone { get; set; }
+    /// <summary>是否已经处理过“首次升级到带 Star 提示的版本”这一特殊场景。</summary>
+    public bool StarPromptUpgradeChecked { get; set; }
     /// <summary>首次启动的 UAC 管理员权限询问是否已经回答过。</summary>
     public bool UacPromptShown { get; set; }
     /// <summary>社区排行榜同意状态：空=未决定，declined=已拒绝，accepted:1=已同意当前版本。</summary>

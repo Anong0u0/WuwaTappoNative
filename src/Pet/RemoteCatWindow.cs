@@ -32,7 +32,7 @@ public sealed class RemoteCatWindow : Form
     double _alphaBottomFraction = 1;
     readonly EmoteBubbleLayer _bubbles = new(6);
     ContextMenuStrip _menu;
-    ToolStripMenuItem _hideItem, _scaleMenu, _opacityMenu, _mirrorItem, _gridItem;
+    ToolStripMenuItem _hideItem, _scaleMenu, _opacityMenu, _mirrorItem, _gridItem, _positionMenu, _positionKeepItem, _positionAutoFillItem;
     double _remoteScale = 1.0, _remoteOpacity = 1.0, _remoteNameScale = 1.0;
     public event Action<double, bool> RemoteScaleRequested;
     public event Action<double> RemoteOpacityRequested;
@@ -66,6 +66,7 @@ public sealed class RemoteCatWindow : Form
     bool _selected;
     bool _mirrored;
     bool _gridAligned;
+    bool _gridAutoFill;
     bool _barVisible = true;
     Color _pillColor = PetComposer.Cream;
     Color _pillTextColor = PetComposer.InkStrong;
@@ -82,6 +83,8 @@ public sealed class RemoteCatWindow : Form
     public event Action<long, bool> MirrorRequested;
     /// <summary>右键菜单请求切换全局“桌宠与网格对齐”。</summary>
     public event Action GridAlignmentRequested;
+    /// <summary>右键菜单“位置策略”：true = 自动补位，false = 保留原位。</summary>
+    public event Action<bool> PositionStrategyRequested;
 
     /// <summary>由主窗口接管本次拖动（多选批量移动）时，远程窗口自身不再移动。</summary>
     public bool ExternalDrag { get; set; }
@@ -195,6 +198,20 @@ public sealed class RemoteCatWindow : Form
         };
         _gridItem.Click += (s, e) => GridAlignmentRequested?.Invoke();
         _menu.Items.Add(_gridItem);
+        _positionMenu = new ToolStripMenuItem(Localization.T("remote.positionStrategy", "位置策略"));
+        _positionKeepItem = new ToolStripMenuItem(Localization.T("remote.positionKeep", "保留原位"))
+        {
+            Checked = !_gridAutoFill,
+        };
+        _positionKeepItem.Click += (s, e) => PositionStrategyRequested?.Invoke(false);
+        _positionAutoFillItem = new ToolStripMenuItem(Localization.T("remote.positionAutoFill", "自动补位"))
+        {
+            Checked = _gridAutoFill,
+        };
+        _positionAutoFillItem.Click += (s, e) => PositionStrategyRequested?.Invoke(true);
+        _positionMenu.DropDownItems.Add(_positionKeepItem);
+        _positionMenu.DropDownItems.Add(_positionAutoFillItem);
+        _menu.Items.Add(_positionMenu);
         _menu.Items.Add(new ToolStripSeparator());
 
         _scaleMenu = new ToolStripMenuItem(_localCompanion
@@ -228,10 +245,13 @@ public sealed class RemoteCatWindow : Form
     }
 
     /// <summary>同步全局网格对齐开关的勾选状态；实际吸附由 PetWindow 统一处理。</summary>
-    public void SetGridAlignment(bool enabled)
+    public void SetGridAlignment(bool enabled, bool autoFill = false)
     {
         _gridAligned = enabled;
+        _gridAutoFill = autoFill;
         if (_gridItem != null) _gridItem.Checked = enabled;
+        if (_positionKeepItem != null) _positionKeepItem.Checked = !autoFill;
+        if (_positionAutoFillItem != null) _positionAutoFillItem.Checked = autoFill;
     }
 
     public void SetRemoteStyle(double scale, double opacity, double nameScale = 1.0)
@@ -263,6 +283,21 @@ public sealed class RemoteCatWindow : Form
         {
             _gridItem.Checked = _gridAligned;
             _gridItem.Text = Localization.T("tray.alignGrid", "将桌宠与网格对齐");
+        }
+        if (_positionMenu != null)
+        {
+            _positionMenu.Text = Localization.T("remote.positionStrategy", "位置策略");
+            _positionMenu.Enabled = _gridAligned;
+        }
+        if (_positionKeepItem != null)
+        {
+            _positionKeepItem.Text = Localization.T("remote.positionKeep", "保留原位");
+            _positionKeepItem.Checked = !_gridAutoFill;
+        }
+        if (_positionAutoFillItem != null)
+        {
+            _positionAutoFillItem.Text = Localization.T("remote.positionAutoFill", "自动补位");
+            _positionAutoFillItem.Checked = _gridAutoFill;
         }
         int scalePct = (int)Math.Round(_remoteScale * 100);
         int opacityPct = (int)Math.Round(_remoteOpacity * 100);
