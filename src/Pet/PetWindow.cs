@@ -131,6 +131,7 @@ public sealed class PetWindow : Form
     readonly object _gameModeSaveGate = new();
     CaptureWindow _capture;
     Bitmap _captureFrame;
+    PetComposer.FrameCache _captureCache;
 
     /// <summary>进入自动游戏模式前的用户设置快照；退出时原样恢复，不写入配置。</summary>
     readonly struct AutoGameModeSnapshot
@@ -238,7 +239,7 @@ public sealed class PetWindow : Form
                 // 未登录/游客：只触发本地反馈（自动表情气泡），不计数、不联网。
                 _room.NotifyLocalFeedback();
             }
-            if (!_dragging) HandDown();
+            if (!_dragging) SetBody(NextHandFrame());
         });
         _hook.KeyUp += vk => Safe(() => { if (!_dragging) HandUp(); });
         _hook.KeyEdge += (vk, down) => Safe(() => { if (down) PushKeyBubble(vk); });
@@ -354,6 +355,7 @@ public sealed class PetWindow : Form
             }
             else
             {
+                _frameCache.Invalidate();
                 using var g = Graphics.FromImage(surface);
                 g.Clear(Color.Transparent);
                 float s = surface.Width / (float)PetComposer.WindowW;
@@ -1306,13 +1308,13 @@ public sealed class PetWindow : Form
     }
 
     /// <summary>每次按下：左右手交替落下，220ms 后若未抬起自动回位。</summary>
-    void HandDown(bool log = true)
+    int NextHandFrame(bool log = true)
     {
         _handIsLeft = !_handIsLeft;
         if (log) Log.Write("DBG hand down " + (_handIsLeft ? "left" : "right"));
-        SetBody(_handIsLeft ? 2 : 3);
         _handReset.Stop();
         _handReset.Start();
+        return _handIsLeft ? 2 : 3;
     }
 
     void HandUp()
@@ -1326,7 +1328,8 @@ public sealed class PetWindow : Form
     public void VirtualTap()
     {
         if (_hiddenByHotkey || _dragging) return;
-        HandDown(false);
+        // 立即合成的动作不再通过 SetBody 排队绘制同一帧。
+        _bodyFrame = NextHandFrame(log: false);
         Compose();
     }
 
@@ -1343,7 +1346,7 @@ public sealed class PetWindow : Form
         {
             _room.NotifyLocalFeedback();
         }
-        if (!_dragging) HandDown();
+        if (!_dragging) _bodyFrame = NextHandFrame();
         Compose();
     }
 
@@ -1484,7 +1487,7 @@ public sealed class PetWindow : Form
             _room.NotifyLocalFeedback();
         }
         CancelHoverFadeForDrag();
-        HandDown();
+        _bodyFrame = NextHandFrame();
         Compose();
         BeginDragGesture();
     }
@@ -2238,6 +2241,14 @@ public sealed class PetWindow : Form
         NotifySettingsChanged();
     }
 
+    internal void ReleaseCaptureFrame()
+    {
+        _captureFrame?.Dispose();
+        _captureFrame = null;
+        _captureCache?.Dispose();
+        _captureCache = null;
+    }
+
     /// <summary>
     /// 把主角完整 GUI（角色、数字、计数条、宝箱、昵称和按钮）画到 OBS 绿幕窗口。
     /// 键盘/手柄 GUI 由 CaptureWindow 另外调用 KeyboardWindow.DrawTo 拼接。
@@ -2271,7 +2282,7 @@ public sealed class PetWindow : Form
         var info = BuildInfo(_auth.ServerNowMs);
         info.Loading = _frames.Loading;
         info.LoadingPhase = (Environment.TickCount64 % 1000) / 1000.0;
-        PetComposer.ComposeInto(_captureFrame, _frames, _bodyFrame, _headFrame, info, 1.0);
+        PetComposer.ComposeInto(_captureFrame, _frames, _bodyFrame, _headFrame, info, _captureCache ??= new());
         // 位图已经就是目标尺寸，一比一贴图，避免再次双三次插值把文字和边缘磨糊。
         g.DrawImageUnscaled(_captureFrame, dest.X, dest.Y);
     }
@@ -5148,9 +5159,9 @@ public sealed class PetWindow : Form
             }
         }
         try { if (_capture != null) { _capture.ClosingFromOwner = true; _capture.Close(); _capture.Dispose(); } } catch { }
-        _captureFrame?.Dispose();
-        _captureFrame = null;
-        _capture = null;        foreach (var t in new[] { _blink, _blinkOff, _moveReset, _handReset, _countdownTimer, _wheelCloseTimer, _wheelShowTimer, _hoverFadeTimer, _hoverFadeAnimTimer, _hoverPollTimer, _loadingTimer, _clockTimer, _zOrderWatchdog, _zOrderRestackTimer, _companionClickTimer }) { try { t?.Stop(); t?.Dispose(); } catch { } }
+        ReleaseCaptureFrame();
+        _capture = null;
+        foreach (var t in new[] { _blink, _blinkOff, _moveReset, _handReset, _countdownTimer, _wheelCloseTimer, _wheelShowTimer, _hoverFadeTimer, _hoverFadeAnimTimer, _hoverPollTimer, _loadingTimer, _clockTimer, _zOrderWatchdog, _zOrderRestackTimer, _companionClickTimer }) { try { t?.Stop(); t?.Dispose(); } catch { } }
         foreach (var c in AllPetWindows().ToList()) { try { c.Close(); c.Dispose(); } catch { } }
         _cats.Clear();
         _companionCats.Clear();
