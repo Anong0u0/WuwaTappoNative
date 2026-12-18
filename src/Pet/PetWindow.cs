@@ -79,6 +79,8 @@ public sealed class PetWindow : Form
     // OnMouseUp 据此跳过拖动收尾，避免沿用上一次拖动的 _moved/_dragOrigin。
     bool _dragGesture;
     bool _handIsLeft;
+    const int HandResetMs = 220;
+    long _handResetAt;
     long _lastGeometryMs;
     // 高回报率鼠标每秒可产生上千条 WM_MOUSEMOVE；窗口移动按显示刷新节拍限频。
     long _lastDragMoveMs;
@@ -90,7 +92,7 @@ public sealed class PetWindow : Form
     readonly EmoteBubbleLayer _bubbles = new(10);
     readonly KeyBubbleLayer _keyBubbles = new(10);
     readonly EmoteWheelLayer _wheel = new();
-    System.Windows.Forms.Timer _blink, _blinkOff, _moveReset, _handReset, _countdownTimer, _wheelCloseTimer, _wheelShowTimer, _hoverFadeTimer, _loadingTimer, _hoverFadeAnimTimer, _hoverPollTimer;
+    System.Windows.Forms.Timer _blink, _blinkOff, _handReset, _countdownTimer, _wheelCloseTimer, _wheelShowTimer, _hoverFadeTimer, _loadingTimer, _hoverFadeAnimTimer, _hoverPollTimer;
     System.Windows.Forms.Timer _companionClickTimer;
     System.Windows.Forms.Timer _zOrderWatchdog;
     System.Windows.Forms.Timer _zOrderRestackTimer;
@@ -1186,10 +1188,18 @@ public sealed class PetWindow : Form
         _blink.Tick += (s, e) => { SetHead(2); _blinkOff.Start(); };
         _blinkOff = new System.Windows.Forms.Timer { Interval = BlinkTiming.ClosedMs };
         _blinkOff.Tick += (s, e) => { _blinkOff.Stop(); SetHead(1); };
-        _moveReset = new System.Windows.Forms.Timer { Interval = 220 };
-        _moveReset.Tick += (s, e) => { _moveReset.Stop(); SetBody(1); };
-        _handReset = new System.Windows.Forms.Timer { Interval = 220 };
-        _handReset.Tick += (s, e) => { _handReset.Stop(); SetBody(1); };
+        _handReset = new System.Windows.Forms.Timer();
+        _handReset.Tick += (s, e) =>
+        {
+            long remaining = _handResetAt - AnimationTimer.NowMs();
+            if (remaining > 0)
+            {
+                _handReset.Interval = (int)remaining;
+                return;
+            }
+            _handReset.Stop();
+            SetBody(1);
+        };
         // 按键、计数、气泡和轮盘统一绘制；没有活动动画或新请求时立即停钟。
         _composeTimer = new AnimationTimer();
         _composeTimer.Tick += (s, e) =>
@@ -1307,20 +1317,27 @@ public sealed class PetWindow : Form
         _composeTimer.Start();
     }
 
+    // 按下和拖动共用同一动作帧。连击时只推迟回位时间，避免反复销毁并创建 WinForms 计时器窗口。
+    void ScheduleHandReset()
+    {
+        _handResetAt = AnimationTimer.NowMs() + HandResetMs;
+        if (_handReset.Enabled) return;
+        _handReset.Interval = HandResetMs;
+        _handReset.Start();
+    }
+
     /// <summary>每次按下：左右手交替落下，220ms 后若未抬起自动回位。</summary>
     int NextHandFrame(bool log = true)
     {
         _handIsLeft = !_handIsLeft;
         if (log) Log.Write("DBG hand down " + (_handIsLeft ? "left" : "right"));
-        _handReset.Stop();
-        _handReset.Start();
+        ScheduleHandReset();
         return _handIsLeft ? 2 : 3;
     }
 
     void HandUp()
     {
         Log.Write("DBG hand up");
-        _handReset.Stop();
         SetBody(1);
     }
 
@@ -1534,19 +1551,11 @@ public sealed class PetWindow : Form
 
         // 转向死区（移动超过 15 像素才切换朝向），避免高频抖动狂刷 Compose 重绘
         int stepDx = now.X - _lastDragCursorX;
-        if (stepDx < -15)
+        if (Math.Abs(stepDx) > 15)
         {
             _lastDragCursorX = now.X;
-            SetBody(2);
-            _moveReset.Stop();
-            _moveReset.Start();
-        }
-        else if (stepDx > 15)
-        {
-            _lastDragCursorX = now.X;
-            SetBody(3);
-            _moveReset.Stop();
-            _moveReset.Start();
+            SetBody(stepDx < 0 ? 2 : 3);
+            ScheduleHandReset();
         }
 
         // 高刷新率鼠标每秒能产生上千次移动；键盘跟随最多按 60Hz 更新即可，
@@ -1675,7 +1684,6 @@ public sealed class PetWindow : Form
                 bool mainSnapped = SnapMainToGrid();
                 // 自动补位：主角换了格子后，联机角色也要重新排队让出/填上位置。
                 if (mainSnapped && _cfg.GridAutoFill) AutoFillGridGaps();
-                _moveReset.Stop();
                 SetBody(1);
             }
             _dragging = false;
@@ -5161,7 +5169,7 @@ public sealed class PetWindow : Form
         try { if (_capture != null) { _capture.ClosingFromOwner = true; _capture.Close(); _capture.Dispose(); } } catch { }
         ReleaseCaptureFrame();
         _capture = null;
-        foreach (var t in new[] { _blink, _blinkOff, _moveReset, _handReset, _countdownTimer, _wheelCloseTimer, _wheelShowTimer, _hoverFadeTimer, _hoverFadeAnimTimer, _hoverPollTimer, _loadingTimer, _clockTimer, _zOrderWatchdog, _zOrderRestackTimer, _companionClickTimer }) { try { t?.Stop(); t?.Dispose(); } catch { } }
+        foreach (var t in new[] { _blink, _blinkOff, _handReset, _countdownTimer, _wheelCloseTimer, _wheelShowTimer, _hoverFadeTimer, _hoverFadeAnimTimer, _hoverPollTimer, _loadingTimer, _clockTimer, _zOrderWatchdog, _zOrderRestackTimer, _companionClickTimer }) { try { t?.Stop(); t?.Dispose(); } catch { } }
         foreach (var c in AllPetWindows().ToList()) { try { c.Close(); c.Dispose(); } catch { } }
         _cats.Clear();
         _companionCats.Clear();
