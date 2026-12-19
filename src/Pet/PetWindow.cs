@@ -1345,7 +1345,7 @@ public sealed class PetWindow : Form
     public void VirtualTap()
     {
         if (_hiddenByHotkey || _dragging) return;
-        // 立即合成的动作不再通过 SetBody 排队绘制同一帧。
+        // 随后立即 Compose，不用 SetBody，以免同一帧再排队绘制一次。
         _bodyFrame = NextHandFrame(log: false);
         Compose();
     }

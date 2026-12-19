@@ -437,7 +437,7 @@ public static class PetComposer
             Color BarColor, Color BarTextColor, Color BarAccentColor, Color BarAccentMutedColor,
             Color LoggedOutColor, string Locale) _stripKey;
 
-        // 只有窗口自己的后缓冲可以原样复用。外部画加载提示时先使上一帧失效。
+        // 目标位图和状态都未变时直接复用上一帧。外部改写过位图后须先使其失效。
         internal void Invalidate() => _lastFrame = null;
 
         internal bool PrepareFrame(Bitmap target, PetFrames f, Info info, float scale, Rectangle cat, Image head, Image body)
