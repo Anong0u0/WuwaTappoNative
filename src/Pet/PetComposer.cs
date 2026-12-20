@@ -594,12 +594,18 @@ public static class PetComposer
         }
     }
 
-    static Rectangle AlignStripBottom(Rectangle rect, int bottom)
+    internal static Rectangle CounterBounds(float scale)
     {
-        int delta = bottom - rect.Bottom;
-        if (delta != 0) rect.Height += delta;
-        return rect;
+        var counter = Scaled(CounterRect, scale);
+        counter.Height = (int)Math.Round(CounterRect.Bottom * scale) - counter.Top;
+        return counter;
     }
+
+    static Rectangle StripBounds(Rectangle counter, float scale) =>
+        Rectangle.FromLTRB(counter.Left, counter.Top,
+            (int)Math.Round(ToolbarX * scale) + (int)Math.Round(ToolbarW * scale), counter.Bottom);
+
+    static float StripRadius(float scale) => CounterH * scale / 2;
 
     static int StripBlur(float scale) => Math.Max(2, (int)Math.Round(4 * scale));
 
@@ -611,7 +617,7 @@ public static class PetComposer
 
         public void Draw(Graphics g, float s, Rectangle bar, Color barColor)
         {
-            int radius = Math.Max(2, (int)Math.Round(16 * s));
+            int radius = Math.Max(2, (int)Math.Round(StripRadius(s)));
             int blur = StripBlur(s);
             var shadowColor = Color.FromArgb(85, PetWindow.BlendColor(InkStrong, barColor, 0.10f));
             var key = (bar.Width, bar.Height, radius, blur, shadowColor.ToArgb());
@@ -638,11 +644,8 @@ public static class PetComposer
     {
         if (!info.ShowBar) return;
         // 官方底栏是一整块圆角奶油条：计数与右侧按钮共用一个轮廓，不再画成两个分离的小胶囊。
-        var counter = Scaled(CounterRect, s);
-        var toolbar = new Rectangle((int)Math.Round(ToolbarX * s), (int)Math.Round(InfoY * s),
-            (int)Math.Round(ToolbarW * s), (int)Math.Round(CounterH * s));
-        var bar = AlignStripBottom(new Rectangle(counter.X, counter.Y, toolbar.Right - counter.X,
-            Math.Max(counter.Height, toolbar.Height)), (int)Math.Round((InfoY + CounterH) * s));
+        var counter = CounterBounds(s);
+        var bar = StripBounds(counter, s);
 
         var barColor = info.BarColor.IsEmpty ? Cream : info.BarColor;
         if (shadow == null)
@@ -650,24 +653,11 @@ public static class PetComposer
             lock (SharedShadow) SharedShadow.Draw(g, s, bar, barColor);
         }
         else shadow.Draw(g, s, bar, barColor);
-        using (var path = Rounded(bar, 16 * s))
+        using (var path = Rounded(bar, StripRadius(s)))
         using (var brush = new SolidBrush(barColor))
             g.FillPath(brush, path);
 
-        using (var font = new Font("Microsoft YaHei UI", 18f * s, FontStyle.Bold, GraphicsUnit.Pixel))
-        using (var brush = new SolidBrush(info.ShowLoggedOut
-            ? (info.LoggedOutColor.IsEmpty ? Color.FromArgb(179, 74, 63) : info.LoggedOutColor)
-            : (info.BarTextColor.IsEmpty ? InkStrong : info.BarTextColor)))
-        using (var fmt = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center })
-        {
-            // 计数/时间的字形光学中心比行盒略高，整体微调 1px 与底栏中心对齐。
-            var textRect = new RectangleF(counter.X + 11 * s, bar.Y + 1 * s, counter.Width - 11 * s, bar.Height);
-            // 登录态异常优先显示“未登录”；否则按开关显示本地时间或点击数字。
-            string text = info.ShowLoggedOut
-                ? Localization.T("pet.notLoggedIn", "未登录")
-                : info.ShowClock ? (info.ClockText ?? "") : FormatClicks(info.Clicks);
-            DrawClickCount(g, text, font, brush.Color, textRect, fmt);
-        }
+        DrawCounter(g, s, info, counter, bar);
 
         // 键盘图标：描边粗细、可见高度和中心线与右侧菜单图标保持一致。
         var kb = Scaled(KeyboardRect, s);
@@ -703,6 +693,24 @@ public static class PetComposer
     }
 
     static string FormatClicks(long n) => n.ToString();
+
+    static void DrawCounter(Graphics g, float s, Info info, Rectangle counter, Rectangle bar)
+    {
+        using (var font = new Font("Microsoft YaHei UI", 18f * s, FontStyle.Bold, GraphicsUnit.Pixel))
+        using (var brush = new SolidBrush(info.ShowLoggedOut
+            ? (info.LoggedOutColor.IsEmpty ? Color.FromArgb(179, 74, 63) : info.LoggedOutColor)
+            : (info.BarTextColor.IsEmpty ? InkStrong : info.BarTextColor)))
+        using (var fmt = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center })
+        {
+            // 计数/时间的字形光学中心比行盒略高，整体微调 1px 与底栏中心对齐。
+            var textRect = new RectangleF(counter.X + 11 * s, bar.Y + 1 * s, counter.Width - 11 * s, bar.Height);
+            // 登录态异常优先显示“未登录”；否则按开关显示本地时间或点击数字。
+            string text = info.ShowLoggedOut
+                ? Localization.T("pet.notLoggedIn", "未登录")
+                : info.ShowClock ? (info.ClockText ?? "") : FormatClicks(info.Clicks);
+            DrawClickCount(g, text, font, brush.Color, textRect, fmt);
+        }
+    }
 
     /// <summary>
     /// 点击数字用矢量文字路径填充，而不是 DrawString 的 ClearType 子像素渲染。
@@ -745,15 +753,12 @@ public static class PetComposer
     static void DrawHandsOverStrip(Graphics g, float s, Image body, Rectangle cat, bool mirror)
     {
         if (body == null) return;
-        var counter = Scaled(CounterRect, s);
-        var toolbar = new Rectangle((int)Math.Round(ToolbarX * s), (int)Math.Round(InfoY * s),
-            (int)Math.Round(ToolbarW * s), (int)Math.Round(CounterH * s));
-        var bar = AlignStripBottom(new Rectangle(counter.X, counter.Y, toolbar.Right - counter.X,
-            Math.Max(counter.Height, toolbar.Height)), (int)Math.Round((InfoY + CounterH) * s));
+        var counter = CounterBounds(s);
+        var bar = StripBounds(counter, s);
         var state = g.Save();
         try
         {
-            using var clip = Rounded(bar, 16 * s);
+            using var clip = Rounded(bar, StripRadius(s));
             g.SetClip(clip, CombineMode.Intersect);
             if (mirror) MirrorCharacter(g, cat);
             g.DrawImage(body, cat);

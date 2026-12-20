@@ -1019,10 +1019,7 @@ public sealed class PetWindow : Form
         bool any = false;
         if (_selfSelected)
         {
-            float s = Width / (float)PetComposer.WindowW;
-            int leftOffset = (int)Math.Round(PetComposer.CatX * s);
-            int rightOffset = (int)Math.Round(Math.Max(PetComposer.ToolbarX + PetComposer.ToolbarW, PetComposer.ChestRightRect.Right) * s);
-            bounds = new Rectangle(Left + leftOffset, Top, Math.Max(1, rightOffset - leftOffset), Height);
+            bounds = MainVisibleBounds(Bounds);
             any = true;
         }
         foreach (var id in _selectedCatIds)
@@ -1631,25 +1628,18 @@ public sealed class PetWindow : Form
         if (!_cfg.SnapToScreenEdges) return target;
         var wa = Screen.FromPoint(cursor).WorkingArea;
         int threshold = Math.Max(8, (int)Math.Round(28 * DpiScale));
-        float s = Width / (float)PetComposer.WindowW;
-        int contentLeftOffset = (int)Math.Round(PetComposer.CatX * s);
-        int contentRightOffset = (int)Math.Round(Math.Max(PetComposer.ToolbarX + PetComposer.ToolbarW, PetComposer.ChestRightRect.Right) * s);
-        // 底栏隐藏时以角色图片的实际 alpha 下沿（身体底座）为准；头饰和宝箱不参与贴底。
-        // 底栏显示时以计数条底边为准，不把下方透明阴影边距算进贴底距离。
-        int contentBottomOffset = _cfg.HideMainBar
-            ? (int)Math.Round((PetComposer.CatY + PetComposer.CatSize * BodyVisibleBottomFraction()) * s)
-            : (int)Math.Round((PetComposer.InfoY + PetComposer.CounterH) * s);
+        var content = MainSnapBounds();
         int left = target.X, top = target.Y;
 
         // 左右按角色/HUD 的可见范围判断，避免窗口透明边距导致看起来没有贴住。
-        if (Math.Abs(left + contentLeftOffset - wa.Left) <= threshold)
-            left = wa.Left - contentLeftOffset;
-        else if (Math.Abs(left + contentRightOffset - wa.Right) <= threshold)
-            left = wa.Right - contentRightOffset;
+        if (Math.Abs(left + content.Left - wa.Left) <= threshold)
+            left = wa.Left - content.Left;
+        else if (Math.Abs(left + content.Right - wa.Right) <= threshold)
+            left = wa.Right - content.Right;
 
         // 下方窗口底边就是计数条底边；隐藏底栏后以角色可见下沿为准。
         if (Math.Abs(top - wa.Top) <= threshold) top = wa.Top;
-        else if (Math.Abs(top + contentBottomOffset - wa.Bottom) <= threshold) top = wa.Bottom - contentBottomOffset;
+        else if (Math.Abs(top + content.Bottom - wa.Bottom) <= threshold) top = wa.Bottom - content.Bottom;
 
         return new Point(left, top);
     }
@@ -4153,9 +4143,8 @@ public sealed class PetWindow : Form
         if (!vertical)
         {
             float ms = Width / (float)PetComposer.WindowW;
-            int mainVisibleW = (int)Math.Round(PetComposer.CatSize * ms);
-            int mainVisibleH = (int)Math.Round(PetComposer.CatSize * ms);
-            bool mainLarger = mainVisibleW > w + gap || mainVisibleH > rowHeight + gap;
+            var main = MainLayoutBounds(ms);
+            bool mainLarger = main.Width > w + gap || main.Height > rowHeight + gap;
             // 与 ResetCatOrder 一致：主角底栏可见时横向统一按窗口底边对齐，避免隐藏昵称条的新角色单独下沉。
             if (!_cfg.HideMainBar || mainLarger) visibleHeight = rowHeight;
         }
@@ -4205,16 +4194,9 @@ public sealed class PetWindow : Form
         float ms = Width / (float)PetComposer.WindowW;
         int gap = PetLayoutLogic.Gap(s);
 
-        // 主窗口右侧有透明边距和宝箱按钮；用实际内容右边界定位，避免主角看起来没贴住屏幕。
-        int mainContentRight = (int)Math.Round(Math.Max(PetComposer.ToolbarX + PetComposer.ToolbarW, PetComposer.ChestRightRect.Right) * ms);
-        int mainVisibleOffsetX = (int)Math.Round(PetComposer.CatX * ms);
-        int mainVisibleW = (int)Math.Round(PetComposer.CatSize * ms);
-        int mainVisibleRight = wa.Right - Math.Max(0, mainContentRight - (mainVisibleOffsetX + mainVisibleW));
-        int localX = mainVisibleRight - mainVisibleOffsetX - mainVisibleW;
-        int contentBottom = _cfg.HideMainBar
-            ? (int)Math.Round((PetComposer.CatY + PetComposer.CatSize * BodyVisibleBottomFraction()) * ms)
-            : (int)Math.Round((PetComposer.InfoY + PetComposer.CounterH) * ms);
-        int localY = Math.Max(wa.Top, wa.Bottom - contentBottom);
+        var content = MainSnapBounds();
+        int localX = wa.Right - content.Right;
+        int localY = Math.Max(wa.Top, wa.Bottom - content.Bottom);
         Location = new Point(localX, localY);
         _cfg.PetX = localX;
         _cfg.PetY = localY;
@@ -4240,9 +4222,9 @@ public sealed class PetWindow : Form
             int rw = Math.Max(1, (int)Math.Round(RemoteCatWindow.W * s));
             int catH = Math.Max(1, (int)Math.Round(RemoteCatWindow.CatH * s));
             int head = (int)Math.Round(RemoteCatWindow.Headroom * s);
-            int mainVisibleH = (int)Math.Round(PetComposer.CatSize * ms);
+            var main = MainLayoutBounds(ms);
             // 主角比联机角色大时，其他角色先贴屏幕边缘排好，主角单独放到整排/列的外侧。
-            bool mainLargerThanRemote = mainVisibleW > rw + gap || mainVisibleH > catH + gap;
+            bool mainLargerThanRemote = main.Width > rw + gap || main.Height > catH + gap;
 
             // 每个角色按实际可见下沿（昵称条或角色 alpha 下沿）参与排版；隐藏底栏时不会留下整条空位，
             // 也不会因为按主角窗口矩形推导而把其他角色推进任务栏。
@@ -4280,7 +4262,7 @@ public sealed class PetWindow : Form
                 // 第一列从底部往上排；排满后向左换列，从工作区顶部往下排。
                 int cursorBottom = mainLargerThanRemote
                     ? wa.Bottom
-                    : localY + (int)Math.Round(PetComposer.CatY * ms) - gap;
+                    : localY + main.Top - gap;
                 points = PetLayoutLogic.ArrangeVertical(wa, visibleSizes, head, gap, wa.Right, cursorBottom);
             }
             else
@@ -4288,7 +4270,7 @@ public sealed class PetWindow : Form
                 // 底部横排：其他成员和自定义伙伴先从右侧底部排；主角默认贴右下。
                 // 主角明显更大时，把其他角色完整排在底部，主角单独移到整排上方。
                 // 每一行都让可见下沿贴住工作区底边，主角色隐藏底栏时其他角色不会再跟着下沉。
-                int rightEdge = mainLargerThanRemote ? wa.Right : localX + mainVisibleOffsetX - gap;
+                int rightEdge = mainLargerThanRemote ? wa.Right : localX + main.Left - gap;
                 points = PetLayoutLogic.ArrangeHorizontal(wa, visibleSizes, head, gap, rightEdge, wa.Bottom);
             }
 
@@ -4320,8 +4302,7 @@ public sealed class PetWindow : Form
                 if (vertical && blockLeft != int.MaxValue)
                 {
                     // 右侧列保持不动，主角整体移到这些角色的左侧。
-                    int mainVisibleRightTarget = blockLeft - gap;
-                    localX = mainVisibleRightTarget - mainVisibleOffsetX - mainVisibleW;
+                    localX = blockLeft - gap - main.Right;
                     Location = new Point(localX, localY);
                     _cfg.PetX = localX;
                 }
@@ -4740,32 +4721,38 @@ public sealed class PetWindow : Form
         return list;
     }
 
-    /// <summary>
-    /// 主角色可见内容：左右是角色/HUD 的实际范围（不含窗口透明边距），上方保留气泡净空，
-    /// 下方到计数条底边；缩放锚点必须按这个矩形计算，否则贴边贴顶会被透明边距带偏。
-    /// </summary>
+    Rectangle MainLayoutBounds(float scale)
+    {
+        int side = (int)Math.Round(PetComposer.CatSize * scale);
+        return new Rectangle((int)Math.Round(PetComposer.CatX * scale),
+            (int)Math.Round(PetComposer.CatY * scale), side, side);
+    }
+
+    // 贴底不包括阴影和透明留白。隐藏底栏后按身体的实际下沿定位。
+    Rectangle MainSnapBounds()
+    {
+        float s = Width / (float)PetComposer.WindowW;
+        int contentBottomOffset = _cfg.HideMainBar
+            ? (int)Math.Round((PetComposer.CatY + PetComposer.CatSize * BodyVisibleBottomFraction()) * s)
+            : PetComposer.CounterBounds(s).Bottom;
+        return MainVisibleBounds(new Rectangle(0, 0, Width, contentBottomOffset));
+    }
+
+    /// <summary>缩放和整组贴边共用主角与 HUD 的左右边界，保留窗口顶部的气泡空间。</summary>
     Rectangle MainVisibleBounds(Rectangle windowBounds)
     {
         float s = windowBounds.Width / (float)PetComposer.WindowW;
-        int leftOffset = (int)Math.Round(PetComposer.CatX * s);
-        int rightOffset = (int)Math.Round(Math.Max(PetComposer.ToolbarX + PetComposer.ToolbarW, PetComposer.ChestRightRect.Right) * s);
-        return new Rectangle(windowBounds.Left + leftOffset, windowBounds.Top,
-            Math.Max(1, rightOffset - leftOffset), windowBounds.Height);
+        int left = (int)Math.Round(PetComposer.CatX * s);
+        int right = (int)Math.Round(Math.Max(PetComposer.ToolbarX + PetComposer.ToolbarW, PetComposer.ChestRightRect.Right) * s);
+        var bounds = Rectangle.FromLTRB(left, 0, right, windowBounds.Height);
+        bounds.Offset(windowBounds.Location);
+        return bounds;
     }
 
-    Size MainVisibleSize(Size windowSize)
-    {
-        float s = windowSize.Width / (float)PetComposer.WindowW;
-        int leftOffset = (int)Math.Round(PetComposer.CatX * s);
-        int rightOffset = (int)Math.Round(Math.Max(PetComposer.ToolbarX + PetComposer.ToolbarW, PetComposer.ChestRightRect.Right) * s);
-        return new Size(Math.Max(1, rightOffset - leftOffset), windowSize.Height);
-    }
+    Size MainVisibleSize(Size windowSize) => MainVisibleBounds(new Rectangle(Point.Empty, windowSize)).Size;
 
-    Point MainWindowPoint(Point visiblePoint, Size windowSize)
-    {
-        float s = windowSize.Width / (float)PetComposer.WindowW;
-        return new Point(visiblePoint.X - (int)Math.Round(PetComposer.CatX * s), visiblePoint.Y);
-    }
+    Point MainWindowPoint(Point visiblePoint, Size windowSize) =>
+        new(visiblePoint.X - MainVisibleBounds(new Rectangle(Point.Empty, windowSize)).Left, visiblePoint.Y);
 
     /// <summary>联机/伙伴窗口顶部有气泡净空，锚定和 clamp 只针对可见猫体。</summary>
     static Rectangle RemoteVisibleBounds(Rectangle windowBounds)
