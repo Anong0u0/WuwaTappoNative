@@ -3417,8 +3417,8 @@ internal static class Program
             @"protected\s+override\s+void\s+OnMouseDown\(MouseEventArgs\s+e\)[\s\S]*?\n    \}").Value;
         Assert(mouseDown.Contains("ResetDragGesture();", StringComparison.Ordinal),
             "OnMouseDown must clear the previous drag state before dispatching bar/chest/wheel clicks.");
-        Assert(Regex.Matches(mouseDown, @"BeginDragGesture\(\);").Count == 2,
-            "Only the Ctrl character branch and the plain character branch may begin a drag gesture.");
+        Assert(Regex.Matches(mouseDown, @"BeginDragGesture\(\);").Count == 3,
+            "Only the clickable widget branch, the Ctrl character branch and the plain character branch may begin a drag gesture.");
 
         string mouseUp = Regex.Match(pet,
             @"protected\s+override\s+void\s+OnMouseUp\(MouseEventArgs\s+e\)[\s\S]*?\n    \}").Value;

@@ -23,6 +23,7 @@ internal static partial class Program
             SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
             Console.WriteLine("Isolated checks: no app startup, login/config access, networking, input hooks, or visible windows.");
             CheckMainCache();
+            CheckWidgets();
             CheckRemoteCache();
             CheckSprites();
             CheckBubbles();

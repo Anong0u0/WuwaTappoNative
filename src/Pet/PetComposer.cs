@@ -265,6 +265,8 @@ public static class PetComposer
         public bool Mirror;
         /// <summary>是否绘制计数条/工具栏/手部压条；关闭时角色本体、宝箱、气泡和轮盘仍照常显示。</summary>
         public bool ShowBar = true;
+        internal Overlay[] Overlays;
+        internal Bitmap BarImage;
         /// <summary>登录态异常时计数条统一显示“未登录”，不再显示点击数。</summary>
         public bool ShowLoggedOut;
         /// <summary>底栏用本地时间代替点击数（时间开关或游客模式时启用）。</summary>
@@ -320,6 +322,7 @@ public static class PetComposer
                 info.AccScalePercent, info.AccRotationDegrees, cat, info.Mirror);
         }
         else cache.PaintCharacter(g, cat);
+        DrawOverlays(g, info.Overlays);
         if (info.Selected)
             DrawSelection(g, new RectangleF(cat.X, cat.Y, cat.Width, cat.Height), s);
 
@@ -361,6 +364,21 @@ public static class PetComposer
         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
         g.PixelOffsetMode = PixelOffsetMode.HighQuality;
         g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+    }
+
+    internal readonly record struct Overlay(Bitmap Image, Rectangle Bounds);
+
+    static void DrawOverlays(Graphics g, Overlay[] overlays)
+    {
+        if (overlays == null) return;
+        foreach (var overlay in overlays) DrawWidget(g, overlay.Image, overlay.Bounds);
+    }
+
+    // 拖动缩放滑块时先沿用上一帧，等模块返回新尺寸后恢复逐像素绘制。
+    static void DrawWidget(Graphics g, Bitmap image, Rectangle bounds)
+    {
+        if (image.Size == bounds.Size) g.DrawImageUnscaled(image, bounds.Location);
+        else g.DrawImage(image, bounds, 0, 0, image.Width, image.Height, GraphicsUnit.Pixel);
     }
 
     static void MirrorCharacter(Graphics g, Rectangle cat)
@@ -431,10 +449,10 @@ public static class PetComposer
         Bitmap _head, _body, _hands, _accessory, _strip, _lastFrame;
         int _stripTop;
         (PetFrames Frames, Size Size, bool Mirror) _layout;
-        (Image Head, Image Body) _pose;
+        (Image Head, Image Body, Overlay[] Overlays) _pose;
         (Image Image, double X, double Y, int Scale, int Rotation) _accessoryKey;
-        (bool ShowBar, bool ShowLoggedOut, bool ShowClock, string ClockText, long Clicks, bool KeyboardOn,
-            Color BarColor, Color BarTextColor, Color BarAccentColor, Color BarAccentMutedColor,
+        (bool ShowBar, bool ShowLoggedOut, bool ShowClock, string ClockText, long Clicks, Bitmap BarImage,
+            bool KeyboardOn, Color BarColor, Color BarTextColor, Color BarAccentColor, Color BarAccentMutedColor,
             Color LoggedOutColor, string Locale) _stripKey;
 
         // 目标位图和状态都未变时直接复用上一帧。外部改写过位图后须先使其失效。
@@ -444,12 +462,12 @@ public static class PetComposer
         {
             var size = target.Size;
             var layout = (f, size, info.Mirror);
-            var pose = (head, body);
+            var pose = (head, body, info.Overlays);
             var accessory = (f.Accessory, X: f.AccOffsetX + info.AccOffsetX, Y: f.AccOffsetY + info.AccOffsetY,
                 info.AccScalePercent, info.AccRotationDegrees);
-            bool counter = info.ShowBar && !info.ShowLoggedOut;
+            bool counter = info.ShowBar && !info.ShowLoggedOut && info.BarImage == null;
             var strip = (info.ShowBar, info.ShowLoggedOut, info.ShowClock, counter && info.ShowClock ? info.ClockText : null,
-                counter && !info.ShowClock ? info.Clicks : 0L, info.KeyboardOn, info.BarColor, info.BarTextColor,
+                counter && !info.ShowClock ? info.Clicks : 0L, info.BarImage, info.KeyboardOn, info.BarColor, info.BarTextColor,
                 info.BarAccentColor, info.BarAccentMutedColor, info.LoggedOutColor, Localization.Current);
             bool reset = _layout != layout;
             if (!reset && _lastFrame == target && _pose == pose && _accessoryKey == accessory && _stripKey == strip && IsStatic(info))
@@ -607,6 +625,19 @@ public static class PetComposer
 
     static float StripRadius(float scale) => CounterH * scale / 2;
 
+    internal static bool HitCounter(Point point, float scale)
+    {
+        var counter = CounterBounds(scale);
+        if (!counter.Contains(point)) return false;
+        float radius = StripRadius(scale);
+        if (point.X >= counter.Left + radius) return true;
+        // 仅左端有圆角。路径按绘制时 PixelOffsetMode.HighQuality 的半像素偏移对齐。
+        RectangleF bar = StripBounds(counter, scale);
+        bar.Offset(-0.5f, -0.5f);
+        using var clip = Rounded(bar, radius);
+        return clip.IsVisible(point);
+    }
+
     static int StripBlur(float scale) => Math.Max(2, (int)Math.Round(4 * scale));
 
     // 桌宠和采集窗口的尺寸通常不同，各自保留阴影，避免时钟跳秒时交替重建。
@@ -655,9 +686,18 @@ public static class PetComposer
         else shadow.Draw(g, s, bar, barColor);
         using (var path = Rounded(bar, StripRadius(s)))
         using (var brush = new SolidBrush(barColor))
+        {
             g.FillPath(brush, path);
+            if (info.BarImage != null)
+            {
+                var state = g.Save();
+                g.SetClip(path, CombineMode.Intersect);
+                DrawWidget(g, info.BarImage, counter);
+                g.Restore(state);
+            }
+        }
 
-        DrawCounter(g, s, info, counter, bar);
+        if (info.BarImage == null) DrawCounter(g, s, info, counter, bar);
 
         // 键盘图标：描边粗细、可见高度和中心线与右侧菜单图标保持一致。
         var kb = Scaled(KeyboardRect, s);
