@@ -6585,7 +6585,7 @@
   function settingsItemText(el) {
     return String(el?.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
   }
-  /** 设置页搜索：按 .setting-item 文本过滤，命中组自动展开；清空后恢复用户保存的展开状态。 */
+  /** 设置页搜索：按设置行文本过滤，命中组自动展开；清空后恢复用户保存的展开状态。 */
   function filterSettings(query) {
     const scroller = document.querySelector('.settings-scroll');
     if (!scroller) return;
@@ -6593,10 +6593,11 @@
     const groups = [...scroller.querySelectorAll('.settings-group')];
     const empty = document.getElementById('settingsSearchEmpty');
     const countHost = document.getElementById('settingsSearchCount');
+    const rowSelector = '.setting-item, .account-row';
     if (!q) {
       for (const group of groups) {
         group.classList.remove('settings-search-hidden');
-        group.querySelectorAll('.setting-item').forEach(item => item.classList.remove('settings-search-hidden'));
+        group.querySelectorAll(rowSelector).forEach(item => item.classList.remove('settings-search-hidden'));
         group.querySelectorAll('.game-mode-profile').forEach(box => box.classList.remove('settings-search-hidden'));
         group._searchAuto = true;
         group.open = state.settingsOpenGroups.has(group.dataset.groupId);
@@ -6609,7 +6610,7 @@
     let total = 0;
     for (const group of groups) {
       let matches = 0;
-      group.querySelectorAll('.setting-item').forEach(item => {
+      group.querySelectorAll(rowSelector).forEach(item => {
         const hit = settingsItemText(item).includes(q);
         item.classList.toggle('settings-search-hidden', !hit);
         if (hit) matches++;
@@ -7389,6 +7390,20 @@
     </span>`;
   }
 
+  function leaderboardRiskText(risk) {
+    if (risk === 'identity_conflict')
+      return tr('leaderboard.risk.identity', '双 UID 校验不一致，数据已进入待复核；请联系维护者。');
+    if (risk === 'risk_pending')
+      return tr('leaderboard.risk.pending', '该账号/IP 的提交频率异常，数据待复核；正常游戏不受影响。');
+    if (risk === 'token_recovery_limited')
+      return tr('leaderboard.risk.tokenRecoveryLimited', '更换设备或恢复排行榜授权过于频繁，请稍后再试；本地统计仍保留。');
+    if (risk === 'token_recovery_disabled')
+      return tr('leaderboard.risk.tokenRecoveryDisabled', '当前暂不支持在新设备恢复排行榜授权；请在原设备继续使用或联系维护者。');
+    if (risk === 'sync_failed')
+      return tr('leaderboard.risk.syncFailed', '同步失败，稍后会自动重试；本地统计仍保留。');
+    return '';
+  }
+
   function renderLeaderboardPage(status) {
     const lb = status || {};
     const local = lb.local || {};
@@ -7457,13 +7472,7 @@
       ? Object.entries(collection.types).map(([type, item]) =>
           `${typeTextOf(type)} ${Number(item.ownedCount || 0)}/${Number(item.totalCount || 0)}`).join(' · ')
       : '';
-    const riskText = lb.risk === 'identity_conflict'
-      ? tr('leaderboard.risk.identity', '双 UID 校验不一致，数据已进入待复核；请联系维护者。')
-      : lb.risk === 'risk_pending'
-        ? tr('leaderboard.risk.pending', '该账号/IP 的提交频率异常，数据待复核；正常游戏不受影响。')
-        : lb.risk === 'sync_failed'
-          ? tr('leaderboard.risk.syncFailed', '同步失败，稍后会自动重试；本地统计仍保留。')
-          : '';
+    const riskText = leaderboardRiskText(lb.risk);
     const localError = lb.localError
       ? `<div class="setting-sub" style="color:var(--danger,#b53b3b)">${esc(lb.localError)}</div>` : '';
     const selfEntry = boardSelf;
@@ -7494,7 +7503,7 @@
     } else if (!board || !Array.isArray(board.entries) || !board.entries.length) {
       rows = `<div class="empty-state">${tr('leaderboard.empty', '暂无榜单数据')}</div>`;
     } else {
-      rows = board.entries.filter(entry => !entry.isSelf).map((entry, index) => {
+      const rowHtml = (entry, index) => {
         const rank = Number(entry.rank || index + 1);
         const score = Number(entry.score || 0);
         const luckIndex = Number(entry.luckIndex ?? score ?? 0);
@@ -7506,13 +7515,20 @@
           ? tr('leaderboard.luckSampleBeat', '样本 {n} 箱 · 超过 {p}%', { n: Number(entry.chestCount || entry.sample || 0), p: beat })
           : tr('leaderboard.ownedShort', '拥有 {n}', { n: Number(entry.ownedCount || 0) });
         const rarity = rarityCountsOf(entry);
-        return `<div class="leaderboard-row${isLuck ? ' leaderboard-row--luck' : ''}">
+        const self = entry.isSelf === true;
+        return `<div class="leaderboard-row${isLuck ? ' leaderboard-row--luck' : ''}${self ? ' self' : ''}">
           <span class="leaderboard-rank">#${rank}</span>
-          <span class="leaderboard-name"><span class="leaderboard-name-line">${esc(entry.nickname || entry.name || tr('common.defaultNickname', '漂泊者'))}
+          <span class="leaderboard-name"><span class="leaderboard-name-line">${self ? `<span class="leaderboard-self-tag">${tr('leaderboard.you', '你')}</span>` : ''}${esc(entry.nickname || entry.name || tr('common.defaultNickname', '漂泊者'))}
             <span class="leaderboard-uid">${esc(entry.maskedUid || '')}</span></span>${rarity ? rarityBarHtml(rarity, true) : ''}</span>
           <span class="leaderboard-metric">${metric}<span class="leaderboard-sub">${sub}</span></span>
         </div>`;
-      }).join('');
+      };
+      const entries = Array.isArray(board.entries) ? board.entries : [];
+      rows = entries.map((entry, index) => rowHtml(entry, index)).join('');
+      // 自己不在前 100 名时服务端只通过 board.self 返回本人数据，仍要在榜单末尾显示并高亮。
+      if (board.self && !entries.some(entry => entry.isSelf === true)) {
+        rows += rowHtml({ ...board.self, isSelf: true }, entries.length);
+      }
       if (!rows) {
         rows = `<div class="empty-state">${tr('leaderboard.noOthers', '暂无其他玩家上榜')}</div>`;
       }
@@ -7608,9 +7624,10 @@
         state.leaderboard = await tryCall('leaderboard.sync', { force: true, board: state.leaderboardBoard });
         state.leaderboardRefreshedAt = Date.now();
         if (state.page === 'leaderboard') renderLeaderboardPage(state.leaderboard);
-        toast(state.leaderboard?.risk
-          ? tr('leaderboard.syncPending', '同步未完成，稍后重试；本地统计仍保留')
-          : tr('leaderboard.synced', '排行榜数据已同步'));
+        const risk = state.leaderboard?.risk || '';
+        const riskToast = leaderboardRiskText(risk)
+          || (risk ? tr('leaderboard.syncPending', '同步未完成，稍后重试；本地统计仍保留') : '');
+        toast(riskToast || tr('leaderboard.synced', '排行榜数据已同步'));
       } catch { syncButton.disabled = false; syncButton.textContent = tr('leaderboard.sync', '同步我的数据'); }
     };
   }
@@ -7823,20 +7840,22 @@
         <div class="section" data-section-id="account">
           <div class="section-title">${tr('settings.section.account', '账号')}</div>
           ${isGuest() ? `
-          <div class="panel-box" style="display:flex;flex-direction:column;gap:12px">
-            <div>
-              <div class="setting-title">${tr('settings.guest.title', '游客模式')}</div>
-              <div class="setting-sub">${authPaused()
-                ? tr('settings.guest.pausedHint', '账号功能暂时不可用；可先使用游客模式看图鉴。登录状态恢复后会自动回到正常模式，也可随时手动恢复。')
-                : tr('settings.guest.hint', '未登录 · 图鉴全部点亮，可应用到本地；登录后可同步背包、合成、联机与排行榜。')}</div>
-            </div>
-            <div style="display:flex;gap:10px;flex-wrap:wrap">
-              <button class="btn" id="guestRelogin">${tr('settings.guest.relogin', '重新登录')}</button>
-              ${authPaused() ? `<button class="btn ghost" id="guestExit">${tr('settings.guest.resume', '恢复账号模式')}</button>` : ''}
+          <div class="panel-box account-panel">
+            <div class="account-guest">
+              <div>
+                <div class="setting-title">${tr('settings.guest.title', '游客模式')}</div>
+                <div class="setting-sub">${authPaused()
+                  ? tr('settings.guest.pausedHint', '账号功能暂时不可用；可先使用游客模式看图鉴。登录状态恢复后会自动回到正常模式，也可随时手动恢复。')
+                  : tr('settings.guest.hint', '未登录 · 图鉴全部点亮，可应用到本地；登录后可同步背包、合成、联机与排行榜。')}</div>
+              </div>
+              <div class="account-actions">
+                <button class="btn" id="guestRelogin">${tr('settings.guest.relogin', '重新登录')}</button>
+                ${authPaused() ? `<button class="btn ghost" id="guestExit">${tr('settings.guest.resume', '恢复账号模式')}</button>` : ''}
+              </div>
             </div>
           </div>` : `
-          <div class="panel-box" style="display:flex;flex-direction:column;gap:12px">
-            <div class="setting-item" data-guide="guide-account" data-guide-name="${esc(tr('guide.link.account', '账号与兑换'))}" style="padding:0 0 10px 0;border-bottom:1px solid var(--border,#eee)">
+          <div class="panel-box account-panel">
+            <div class="account-row server-region-row" data-guide="guide-account" data-guide-name="${esc(tr('guide.link.account', '账号与兑换'))}">
               <div><div class="setting-title">${tr('settings.serverRegion.title', '服务器区服')}</div><div class="setting-sub">${tr('settings.serverRegion.sub', '选择官方桌宠所在的区服（切换后需重新登录）')}</div></div>
               <div class="setting-content">
                 <select class="select" id="setServerRegion">
@@ -7845,7 +7864,7 @@
                 </select>
               </div>
             </div>
-            <div class="setting-item auth-status-row">
+            <div class="account-row auth-status-row">
               <div>
                 <div class="setting-title">${tr('settings.auth.title', '登录态')}</div>
                 <div class="setting-sub">${esc(authStatus)}${auth.lastCheckedAt ? ' · ' + tr('settings.auth.lastChecked', '上次检测 {time}', { time: new Date(Number(auth.lastCheckedAt)).toLocaleTimeString('zh-CN', { hour12: false }) }) : ''}</div>
@@ -7856,40 +7875,46 @@
               </div>
             </div>
             ${isLogged() ? `
-              <div class="detail-row"><span>${tr('settings.auth.nickname', '昵称')}</span><span data-auth-nickname>${esc(auth.nickname || '—')}</span></div>
-              <div class="detail-row"><span>UID</span><span data-auth-uid>${auth.uid || '—'}</span></div>
-              <div class="detail-row" data-click-row="avail"><span>${tr('settings.auth.availClicks', '可用点击')}</span><span data-click-avail>${auth.clicks || 0}</span></div>
-              <div class="detail-row" data-click-row="total"><span>${tr('settings.auth.totalClicks', '累计点击')}</span><span class="click-total"><span data-click-total>${auth.clickTotal ?? auth.clicks ?? 0}</span>${authOnlineAvailable() ? `<button class="btn ghost click-boost" id="boostClicks" title="${tr('settings.auth.boostTitle', '本地增加 10000 次点击并立即上报；连续操作间隔至少 0.5 秒')}">+10000</button>` : ''}</span></div>
-              <div class="detail-row" data-click-row="consume"><span>${tr('settings.auth.consumed', '已消耗')}</span><span data-click-consume>${auth.clickConsume || 0}</span></div>
-              <div class="setting-item" style="padding:8px 0;border-top:1px solid var(--border,#eee);border-bottom:1px solid var(--border,#eee);background:transparent">
+              <div class="account-identity">
+                <div class="detail-row"><span>${tr('settings.auth.nickname', '昵称')}</span><span data-auth-nickname>${esc(auth.nickname || '—')}</span></div>
+                <div class="detail-row"><span>UID</span><span data-auth-uid>${auth.uid || '—'}</span></div>
+                <div class="detail-row" data-click-row="avail"><span>${tr('settings.auth.availClicks', '可用点击')}</span><span data-click-avail>${auth.clicks || 0}</span></div>
+                <div class="detail-row" data-click-row="total"><span>${tr('settings.auth.totalClicks', '累计点击')}</span><span class="click-total"><span data-click-total>${auth.clickTotal ?? auth.clicks ?? 0}</span>${authOnlineAvailable() ? `<button class="btn ghost click-boost" id="boostClicks" title="${tr('settings.auth.boostTitle', '本地增加 10000 次点击并立即上报；连续操作间隔至少 0.5 秒')}">+10000</button>` : ''}</span></div>
+                <div class="detail-row" data-click-row="consume"><span>${tr('settings.auth.consumed', '已消耗')}</span><span data-click-consume>${auth.clickConsume || 0}</span></div>
+              </div>
+              <div class="setting-item">
                 <div><div class="setting-title">${tr('settings.autoBoost.title', '自动补贴点击')}</div><div class="setting-sub">${tr('settings.autoBoost.sub', '可用点击低于 1000 时自动补充 10000')}</div></div>
                 <div class="switch ${s.autoClickBoost ? 'on' : ''}" data-switch="autoClickBoost"></div>
               </div>
-              <div style="display:flex;gap:10px;flex-wrap:wrap">
+              <div class="account-actions">
                 ${authOnlineAvailable() ? `<button class="btn ghost" id="userRefresh">${tr('settings.auth.refresh', '刷新账号信息')}</button>` : ''}
                 <button class="btn ghost" id="switchAccountBtn">${tr('settings.auth.switchAccount', '切换账号')}</button>
                 <button class="btn ghost" id="exportTokenBtn">${tr('settings.auth.exportToken', '导出 Token')}</button>
                 <button class="btn danger" id="logoutBtn">${tr('settings.auth.logout', '退出登录')}</button>
               </div>` : ((s.serverRegion || 'cn') === 'global' ? `
-              <div class="detail-row"><span>${tr('settings.auth.login', '登录')}</span><span class="muted">${tr('settings.auth.globalHint', '国际服请使用下方继承官方登录状态，或导入 Token')}</span></div>
-              <div style="display:flex;gap:10px">
-                <input class="input" id="setToken" placeholder="${tr('settings.auth.pasteToken', '粘贴官方客户端 infoToken')}" style="flex:1" />
-                <button class="btn ghost" id="setTokenBtn">${tr('settings.auth.importToken', '导入 token')}</button>
+              <div class="account-login">
+                <div class="detail-row"><span>${tr('settings.auth.login', '登录')}</span><span class="muted">${tr('settings.auth.globalHint', '国际服请使用下方继承官方登录状态，或导入 Token')}</span></div>
+                <div class="account-form-row">
+                  <input class="input" id="setToken" placeholder="${tr('settings.auth.pasteToken', '粘贴官方客户端 infoToken')}" style="flex:1" />
+                  <button class="btn ghost" id="setTokenBtn">${tr('settings.auth.importToken', '导入 token')}</button>
+                </div>
               </div>` : `
-              <div class="detail-row"><span>${tr('settings.auth.login', '登录')}</span><span class="muted">${tr('settings.auth.uidHint', 'UID / 手机号 + 验证码（也可继承官方登录状态）')}</span></div>
-              <div style="display:flex;gap:10px">
-                <input class="input" id="setUid" placeholder="${tr('login.uidPlaceholder', '游戏 UID（9-10 位）')}" style="width:180px" />
-                <input class="input" id="setCode" placeholder="${tr('login.codePlaceholder', '6 位验证码')}" style="width:140px" />
-                <button class="btn ghost" id="setSend">${tr('login.sendCode', '发送验证码')}</button>
-                <button class="btn" id="setLogin">${tr('login.loginButton', '登录')}</button>
-              </div>
-              <div style="display:flex;gap:10px;align-items:center">
-                <button class="btn ghost" id="setPhoneLoginOpen">${tr('login.phoneMode', '手机号登录')}</button>
-                <span class="muted" style="font-size:12px">${tr('settings.auth.phoneHint', '库洛通行证手机号 + 短信验证码')}</span>
-              </div>
-              <div style="display:flex;gap:10px">
-                <input class="input" id="setToken" placeholder="${tr('settings.auth.pasteToken', '粘贴官方客户端 infoToken')}" style="flex:1" />
-                <button class="btn ghost" id="setTokenBtn">${tr('settings.auth.importToken', '导入 token')}</button>
+              <div class="account-login">
+                <div class="detail-row"><span>${tr('settings.auth.login', '登录')}</span><span class="muted">${tr('settings.auth.uidHint', 'UID / 手机号 + 验证码（也可继承官方登录状态）')}</span></div>
+                <div class="account-form-row">
+                  <input class="input" id="setUid" placeholder="${tr('login.uidPlaceholder', '游戏 UID（9-10 位）')}" style="width:180px" />
+                  <input class="input" id="setCode" placeholder="${tr('login.codePlaceholder', '6 位验证码')}" style="width:140px" />
+                  <button class="btn ghost" id="setSend">${tr('login.sendCode', '发送验证码')}</button>
+                  <button class="btn" id="setLogin">${tr('login.loginButton', '登录')}</button>
+                </div>
+                <div class="account-form-row">
+                  <button class="btn ghost" id="setPhoneLoginOpen">${tr('login.phoneMode', '手机号登录')}</button>
+                  <span class="muted" style="font-size:12px">${tr('settings.auth.phoneHint', '库洛通行证手机号 + 短信验证码')}</span>
+                </div>
+                <div class="account-form-row">
+                  <input class="input" id="setToken" placeholder="${tr('settings.auth.pasteToken', '粘贴官方客户端 infoToken')}" style="flex:1" />
+                  <button class="btn ghost" id="setTokenBtn">${tr('settings.auth.importToken', '导入 token')}</button>
+                </div>
               </div>`)}
             <div class="inherit-login">
               <div class="setting-sub">${tr('settings.auth.inheritHint', '建议在获取前先关闭本家程序的开机自动启动，以免下次开机因为 token 冲突导致掉线。')}</div>
@@ -8120,8 +8145,12 @@
           <div class="setting-item">
             <div><div class="setting-title">${tr('settings.window.barClock.title', '底栏显示时间')}</div><div class="setting-sub">${isGuest()
               ? tr('settings.window.barClock.guestSub', '游客模式固定显示时间；登录后恢复为你保存的设置')
-              : tr('settings.window.barClock.sub', '把底栏的点击数字换成时间，冒号会闪烁')}</div></div>
+              : tr('settings.window.barClock.sub', '把底栏的点击数字换成时间')}</div></div>
             <div class="switch ${isGuest() ? 'on locked' : (s.barShowClock ? 'on' : '')}" ${isGuest() ? '' : 'data-switch="barShowClock"'}></div>
+          </div>
+          <div class="setting-item">
+            <div><div class="setting-title">${tr('settings.window.barClockNoBlink.title', '冒号不闪烁')}</div><div class="setting-sub">${tr('settings.window.barClockNoBlink.sub', '开启后底栏时间的冒号常亮，不再每秒闪烁')}</div></div>
+            <div class="switch ${s.barClockNoBlink ? 'on' : ''}" data-switch="barClockNoBlink"></div>
           </div>
           <div class="setting-item">
             <div><div class="setting-title">${tr('settings.window.hideRemoteBars.title', '隐藏远程角色底栏')}</div><div class="setting-sub">${tr('settings.window.hideRemoteBars.sub', '只隐藏联机角色的昵称条和手部压条，角色本体与表情气泡保持显示；隐藏后仍可通过快捷键恢复')}</div></div>
@@ -10284,8 +10313,8 @@
       ],
       auth: {
         loggedIn: true,
-        nickname: 'Daniel兔兔',
-        uid: '103242655',
+        nickname: '测试玩家',
+        uid: '456789012',
         clicks: 114514,
         clickTotal: 120000,
         clickConsume: 5486,
@@ -10297,8 +10326,8 @@
         paused: false,
         canParticipate: true,
         region: 'cn',
-        nickname: 'Daniel兔兔',
-        maskedUid: '103****55',
+        nickname: '测试玩家',
+        maskedUid: '456****12',
         season: '2026-11',
         risk: '',
       },
@@ -10306,12 +10335,12 @@
         ? {
             state: 'joined',
             joined: true,
-            roomNo: 'RYOlbDDRN',
+            roomNo: 'DEMOROOM1',
             lastRoom: '',
             history: [],
             hiddenAll: false,
             members: [
-              { id: 1, nickname: 'Daniel兔兔', owner: true, self: true, online: true, visible: true },
+              { id: 1, nickname: '测试玩家', owner: true, self: true, online: true, visible: true },
               { id: 2, nickname: '在线成员', owner: false, self: false, online: true, visible: true },
               { id: 3, nickname: '在线房主', owner: true, self: false, online: true, visible: false },
               { id: 4, nickname: '离线成员', owner: false, self: false, online: false, visible: true },
@@ -10335,6 +10364,7 @@
         hideOtherPets: false,
         hideMainBar: false,
         barShowClock: false,
+        barClockNoBlink: false,
         hideRemoteBars: false,
         separateBarHotkeys: false,
         allowOverlap: true,
@@ -10599,8 +10629,8 @@
         paused: false,
         canParticipate: true,
         region: 'cn',
-        nickname: 'Daniel兔兔',
-        maskedUid: '103****55',
+        nickname: '测试玩家',
+        maskedUid: '456****12',
         season: '2026-11',
         risk: '',
         local: {
@@ -10623,11 +10653,11 @@
           entries: [
             { rank: 1, nickname: '欧皇A', maskedUid: '100****01', score: 96, luckIndex: 96, chestCount: 66, rarityCounts: { common: 50, uncommon: 12, rare: 3, epic: 1 } },
             { rank: 2, nickname: '欧皇B', maskedUid: '100****02', score: 88, luckIndex: 88, chestCount: 51, rarityCounts: { common: 40, uncommon: 9, rare: 2, epic: 0 } },
-            { rank: 3, nickname: 'Daniel兔兔', maskedUid: '103****55', score: 82, luckIndex: 82, chestCount: 42, rarityCounts: { common: 32, uncommon: 7, rare: 2, epic: 1 }, isSelf: true },
+            { rank: 3, nickname: '测试玩家', maskedUid: '456****12', score: 82, luckIndex: 82, chestCount: 42, rarityCounts: { common: 32, uncommon: 7, rare: 2, epic: 1 }, isSelf: true },
             { rank: 4, nickname: '普通玩家', maskedUid: '100****04', score: 64, luckIndex: 64, chestCount: 38, rarityCounts: { common: 33, uncommon: 4, rare: 1, epic: 0 } },
             { rank: 5, nickname: '<img src=x onerror=window.__lbXss=1>恶意昵称', maskedUid: '100****05', score: 45, luckIndex: 45, chestCount: 24, rarityCounts: { common: 22, uncommon: 2, rare: 0, epic: 0 } },
           ],
-          self: { rank: 3, nickname: 'Daniel兔兔', maskedUid: '103****55', score: 82, luckIndex: 82, rawAverage: 1.32, chestCount: 42, rarityCounts: { common: 32, uncommon: 7, rare: 2, epic: 1 } },
+          self: { rank: 3, nickname: '测试玩家', maskedUid: '456****12', score: 82, luckIndex: 82, rawAverage: 1.32, chestCount: 42, rarityCounts: { common: 32, uncommon: 7, rare: 2, epic: 1 } },
         },
       };
     }

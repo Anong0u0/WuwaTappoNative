@@ -35,6 +35,7 @@ internal static class Program
             CheckBarIconContrast();
             CheckBarVisibilityAndHotkeys();
             CheckLoggedOutStrip();
+            CheckBarClockColonSetting();
             CheckKeyboardMenuModes();
             CheckKeyboardTheme();
             CheckAccessoryTransform();
@@ -68,6 +69,7 @@ internal static class Program
             CheckCatOrderScreenSelection();
             CheckPetMultiSelectBehavior();
             CheckPetGridLogic();
+            CheckPetLayoutPlacement();
             CheckMainGridAndGameModeScale();
             CheckPetScalePlacement();
             CheckPetBarClickDragRegression();
@@ -189,6 +191,9 @@ internal static class Program
         var pillPixel = remoteBitmap.GetPixel(20, 320);
         Assert(pillPixel.R == 0x11 && pillPixel.G == 0x22 && pillPixel.B == 0x33,
             $"Remote nickname pill pixel is {pillPixel}, expected #112233.");
+        var pillShadowPixel = remoteBitmap.GetPixel(100, 343);
+        Assert(pillShadowPixel.A > 20,
+            $"Remote nickname pill must draw a pre-rendered shadow below its bottom edge, got {pillShadowPixel}.");
         Console.WriteLine("PASS: bottom bar custom color reaches main PetComposer strip and RemoteCatWindow nickname pill.");
     }
 
@@ -482,12 +487,22 @@ internal static class Program
         remote.ComposeInto(remoteVisible);
         Assert(remoteVisible.GetPixel(20, 320).A > 200, "Remote nickname pill must be painted by default.");
         Assert(remoteVisible.GetPixel(100, 200).A > 200, "Remote character must be visible with the pill shown.");
+        Assert(remoteVisible.GetPixel(100, 343).A > 20, "Remote nickname pill must draw its pre-rendered shadow below the bottom edge.");
+        var cachedPillShadow = GetField<Bitmap>(remote, "_pillShadow");
+        Assert(cachedPillShadow != null, "Remote nickname pill shadow must be cached on the window.");
+        using (var remoteShadowAgain = new Bitmap(RemoteCatWindow.W, RemoteCatWindow.H, PixelFormat.Format32bppPArgb))
+        {
+            remote.ComposeInto(remoteShadowAgain);
+            Assert(ReferenceEquals(cachedPillShadow, GetField<Bitmap>(remote, "_pillShadow")),
+                "Remote nickname pill shadow must be reused instead of rebuilt every frame.");
+        }
 
         remote.SetBarVisible(false);
         Assert(!remote.BarVisible, "SetBarVisible(false) must update the state.");
         using var remoteHidden = new Bitmap(RemoteCatWindow.W, RemoteCatWindow.H, PixelFormat.Format32bppPArgb);
         remote.ComposeInto(remoteHidden);
         Assert(remoteHidden.GetPixel(20, 320).A < 20, "Remote nickname pill must be transparent when hidden.");
+        Assert(remoteHidden.GetPixel(100, 343).A < 20, "Hidden remote nickname bar must not leave its shadow behind.");
         Assert(remoteHidden.GetPixel(100, 200).A > 200, "Remote character must remain visible when the pill is hidden.");
 
         remote.SetBarVisible(true);
@@ -560,6 +575,36 @@ internal static class Program
         Assert(CountDifferentPixels(cachedNormal, cachedLoggedOut, textRect) > 30,
             "FrameCache must invalidate the strip when ShowLoggedOut changes.");
         Console.WriteLine("PASS: logged-out pet strip replaces the count and invalidates the frame cache.");
+    }
+
+    static void CheckBarClockColonSetting()
+    {
+        var defaults = new Settings();
+        Assert(!defaults.BarClockNoBlink,
+            "Colon blinking must stay enabled by default.");
+        var even = new DateTime(2026, 12, 18, 9, 5, 0);
+        var odd = new DateTime(2026, 12, 18, 9, 5, 1);
+        Assert(PetWindow.FormatClockText(even, false) == "09:05"
+                && PetWindow.FormatClockText(odd, false) == "09 05",
+            "Default bar clock must blink the colon every other second.");
+        Assert(PetWindow.FormatClockText(even, true) == "09:05"
+                && PetWindow.FormatClockText(odd, true) == "09:05",
+            "Steady colon mode must keep ':' visible on every second.");
+        string config = ReadRepoSource("src", "Core", "Config.cs");
+        string pet = ReadRepoSource("src", "Pet", "PetWindow.cs");
+        string panel = ReadRepoSource("src", "Ui", "PanelWindow.cs");
+        string app = ReadRepoSource("wwwroot", "app.js");
+        string i18n = ReadRepoSource("wwwroot", "i18n.js");
+        Assert(config.Contains("public bool BarClockNoBlink { get; set; }", StringComparison.Ordinal)
+                && pet.Contains("FormatClockText(localNow, noBlink)", StringComparison.Ordinal)
+                && pet.Contains("noBlink == _clockNoBlink", StringComparison.Ordinal)
+                && panel.Contains("barClockNoBlink = _app.Cfg.BarClockNoBlink", StringComparison.Ordinal)
+                && panel.Contains("case \"barClockNoBlink\":", StringComparison.Ordinal)
+                && app.Contains("data-switch=\"barClockNoBlink\"", StringComparison.Ordinal)
+                && app.Contains("settings.window.barClockNoBlink.title", StringComparison.Ordinal)
+                && Regex.Matches(i18n, Regex.Escape("'settings.window.barClockNoBlink.title'")).Count == 2,
+            "Bar clock colon steady switch must persist, apply, render and ship translations.");
+        Console.WriteLine("PASS: bar clock colon steady setting and default blink stay wired.");
     }
 
     static int CountDifferentPixels(Bitmap left, Bitmap right, Rectangle area)
@@ -3046,6 +3091,114 @@ internal static class Program
         Console.WriteLine("PASS: grid cells use the uniform selection box and the main pet has a dedicated tray toggle.");
     }
 
+    static void CheckPetLayoutPlacement()
+    {
+        // 昵称条底边必须按实际绘制公式计算：基础高度 32 的一半此前漏算，导致拖到底部时下沉 16px。
+        double bar1 = RemoteCatWindow.BarBottomFraction(1.0);
+        Assert(Math.Abs(bar1 - 211.0 / 200.0) < 0.0001,
+            "Visible nickname bar bottom must match the drawn 32px pill bottom.");
+        Assert(RemoteCatWindow.H == RemoteCatWindow.StageH + RemoteCatWindow.NameBarShadowMargin &&
+               RemoteCatWindow.NameBarShadowMargin == 10,
+            "Remote window must reserve a 10px transparent margin below the nickname bar for its shadow.");
+        Assert(Math.Abs(RemoteCatWindow.Headroom + RemoteCatWindow.CatSize * bar1 - RemoteCatWindow.StageH) < 0.0001,
+            "Bar-visible visible bottom must align with the remote stage bottom, not the shadow margin.");
+        double pill2 = Math.Max(32.0, 13.5 * 2.0 * 1.35);
+        double rawBar2 = Math.Min(
+            (double)RemoteCatWindow.StageH,
+            RemoteCatWindow.Headroom + 179.0 + (pill2 + 32.0) / 2.0);
+        double expectedBar2 = (rawBar2 - RemoteCatWindow.Headroom) / 200.0;
+        Assert(Math.Abs(RemoteCatWindow.BarBottomFraction(2.0) - expectedBar2) < 0.0001 &&
+               RemoteCatWindow.BarBottomFraction(2.0) <= RemoteCatWindow.CatH / (double)RemoteCatWindow.CatSize + 0.0001,
+            "Scaled nickname bar bottom must follow the same formula as drawing and clamp to the visible stage bottom.");
+        Assert(Math.Abs(RemoteCatWindow.VisibleBottomFraction(true, 0.8946, 1.0) - bar1) < 0.0001 &&
+               Math.Abs(RemoteCatWindow.VisibleBottomFraction(false, 0.8946, 1.0) - 0.8946) < 0.0001,
+            "Bar visible must use the pill bottom; bar hidden must use the body alpha bottom.");
+        Assert(PetLayoutLogic.Gap(1f) == 10 && PetLayoutLogic.Gap(0.5f) == 6,
+            "Horizontal/vertical layout must share one gap rule with a minimum of 6px.");
+
+        var wa = new Rectangle(0, 0, 1000, 800);
+        int gap = PetLayoutLogic.Gap(1f);
+        var sizes = new[]
+        {
+            new Size(200, 211),
+            new Size(200, 211),
+            new Size(200, 211),
+        };
+        var horizontal = PetLayoutLogic.ArrangeHorizontal(wa, sizes, 130, gap, 600, wa.Bottom);
+        Assert(horizontal.Count == 3 &&
+               horizontal[0] == new Point(400, 459) &&
+               horizontal[1] == new Point(190, 459) &&
+               horizontal[2] == new Point(400, 238),
+            "Horizontal ordering must fill right-to-left at the taskbar baseline, then wrap upward.");
+
+        // 模拟“主角隐藏底栏”后重置排序：主角色可见底部贴任务栏，其他角色仍按昵称条底部贴任务栏，
+        // 不能按主角身体矩形推导而整体下沉到任务栏中部。
+        var mainBarHidden = new Rectangle(wa.Right - 231, wa.Bottom - 179, 200, 179);
+        var existingRemote = new Rectangle(wa.Right - 441, wa.Bottom - 211, 200, 211);
+        var nextAfterHiddenBar = PetLayoutLogic.NextHorizontal(
+            wa, 200, 130, 211, 211, new[] { mainBarHidden, existingRemote }, gap);
+        Assert(nextAfterHiddenBar == new Point(wa.Right - 651, wa.Bottom - 341),
+            "New horizontal pets must append left of existing pets and keep the taskbar baseline even when the main bar is hidden.");
+
+        // 重置排序后的槽位与新角色默认落点必须一致：新角色接到最左侧，而不是误判整排已满后跳到上一行。
+        int mainLeft = wa.Right - 231;
+        int rightEdge = mainLeft - gap;
+        var reset = PetLayoutLogic.ArrangeHorizontal(wa, new[] { new Size(200, 211), new Size(200, 211) }, 130, gap, rightEdge, wa.Bottom);
+        var occupied = new[]
+        {
+            new Rectangle(mainLeft, wa.Bottom - 211, 200, 211),
+            new Rectangle(reset[0].X, reset[0].Y + 130, 200, 211),
+            new Rectangle(reset[1].X, reset[1].Y + 130, 200, 211),
+        };
+        var appended = PetLayoutLogic.NextHorizontal(wa, 200, 130, 211, 211, occupied, gap);
+        Assert(reset[0] == new Point(rightEdge - 200, wa.Bottom - 341) &&
+               reset[1] == new Point(rightEdge - 410, wa.Bottom - 341) &&
+               appended == new Point(reset[1].X - 210, wa.Bottom - 341),
+            "New pets must continue the reset row on the left instead of spawning in an upper row.");
+
+        // 纵向同样按可见高度推进；第一列排满后换到左侧下一列，从顶部向下。
+        int mainTop = wa.Bottom - 331 + 120;
+        var vertical = PetLayoutLogic.ArrangeVertical(wa, sizes, 130, gap, wa.Right, mainTop - gap);
+        Assert(vertical.Count == 3 &&
+               vertical[0] == new Point(800, 238) &&
+               vertical[1] == new Point(800, 17) &&
+               vertical[2] == new Point(590, -130),
+            "Vertical ordering must stack upward above the main pet, then continue from the top of the next column.");
+        var verticalOccupied = new[]
+        {
+            new Rectangle(mainLeft, mainTop, 200, 211),
+            new Rectangle(800, vertical[0].Y + 130, 200, 211),
+            new Rectangle(800, vertical[1].Y + 130, 200, 211),
+        };
+        var nextVertical = PetLayoutLogic.NextVertical(wa, 200, 130, 211, verticalOccupied, gap);
+        Assert(nextVertical == vertical[2],
+            "New vertical pets must fill the next free slot with the same geometry as reset ordering.");
+
+        string pet = ReadRepoSource("src", "Pet", "PetWindow.cs");
+        string remote = ReadRepoSource("src", "Pet", "RemoteCatWindow.cs");
+        string logic = ReadRepoSource("src", "Pet", "PetLayoutLogic.cs");
+        Assert(remote.Contains("NameBarHeight", StringComparison.Ordinal) &&
+               remote.Contains("BarBottomFraction", StringComparison.Ordinal) &&
+               remote.Contains("(pillH + NameBarBaseHeight) / 2.0", StringComparison.Ordinal) &&
+               remote.Contains("VisibleBottomFraction(_barVisible, BodyVisibleBottomFraction(), _remoteNameScale)", StringComparison.Ordinal),
+            "Remote nickname bar geometry must be shared between drawing and bottom snapping.");
+        string resetOrder = Regex.Match(pet, @"public\s+void\s+ResetCatOrder\(Screen targetScreen\)[\s\S]*?\n    \}").Value;
+        Assert(resetOrder.Contains("PetLayoutLogic.ArrangeHorizontal", StringComparison.Ordinal) &&
+               resetOrder.Contains("PetLayoutLogic.ArrangeVertical", StringComparison.Ordinal) &&
+               resetOrder.Contains("mainBarHiddenAtBottom", StringComparison.Ordinal) &&
+               !resetOrder.Contains("mainCatBottom", StringComparison.Ordinal),
+            "Reset ordering must use shared visible-bottom geometry and must not derive remote rows from the main window box.");
+        string defaultPoint = Regex.Match(pet, @"Point\s+DefaultCatPoint\(RemoteCatWindow cat\)[\s\S]*?\n    \}").Value;
+        Assert(defaultPoint.Contains("PetLayoutLogic.NextHorizontal", StringComparison.Ordinal) &&
+               defaultPoint.Contains("PetLayoutLogic.NextVertical", StringComparison.Ordinal) &&
+               pet.Contains("PlaceNewCat(id, cat)", StringComparison.Ordinal) &&
+               pet.Contains("PlaceNewCompanion(companion, cat)", StringComparison.Ordinal) &&
+               logic.Contains("NextHorizontal", StringComparison.Ordinal) &&
+               logic.Contains("NextVertical", StringComparison.Ordinal),
+            "Default placement must share spacing and visible-bottom geometry with reset ordering.");
+        Console.WriteLine("PASS: horizontal/vertical pet ordering keeps visible bottoms on the taskbar and appends new pets in place.");
+    }
+
     static void CheckMainGridAndGameModeScale()
     {
         var defaults = new Settings();
@@ -3598,19 +3751,19 @@ internal static class Program
     {
         var cfg = new Settings
         {
-            UserId = 143765,
-            PlayerId = 103242655,
-            Nickname = "Daniel兔兔",
+            UserId = 900001,
+            PlayerId = 456789012,
+            Nickname = "测试玩家",
             ServerRegion = "cn",
         };
         Assert(new Settings().LeaderboardApiUrl == LeaderboardService.DefaultApiUrl,
             "Leaderboard must default to the self-hosted tappoHang service URL.");
         var identity = LeaderboardIdentity.From(cfg);
         Assert(identity.CanParticipate
-                && identity.Key == "cn:143765:103242655"
-                && identity.MaskedGameUid == "103****55",
+                && identity.Key == "cn:900001:456789012"
+                && identity.MaskedGameUid == "456****12",
             "Leaderboard identity must use the dual UID pair and mask the public game UID.");
-        Assert(!LeaderboardIdentity.From(new Settings { UserId = 143765, PlayerId = 0 }).CanParticipate,
+        Assert(!LeaderboardIdentity.From(new Settings { UserId = 900001, PlayerId = 0 }).CanParticipate,
             "An account without a bound game character must not participate.");
         var scopedConsent = new Settings
         {
@@ -3772,9 +3925,9 @@ internal static class Program
 
         var declinedCfg = new Settings
         {
-            UserId = 143765,
-            PlayerId = 103242655,
-            Nickname = "Daniel兔兔",
+            UserId = 900001,
+            PlayerId = 456789012,
+            Nickname = "测试玩家",
             ServerRegion = "cn",
             LeaderboardConsent = "declined",
             LeaderboardConsentScope = identity.Key,
@@ -3797,9 +3950,9 @@ internal static class Program
         {
             var syncCfg = new Settings
             {
-                UserId = 143765,
-                PlayerId = 103242655,
-                Nickname = "Daniel兔兔",
+                UserId = 900001,
+                PlayerId = 456789012,
+                Nickname = "测试玩家",
                 ServerRegion = "cn",
                 LeaderboardConsent = LeaderboardPolicy.AcceptedConsent,
                 LeaderboardConsentScope = identity.Key,
@@ -3843,11 +3996,57 @@ internal static class Program
             Assert(afterWithdraw.Token == "t" && afterWithdraw.Rejoin,
                 "Withdraw must keep the valid leaderboard token for re-enable and prime rejoin.");
 
+            LeaderboardStore.SaveAccount(new LeaderboardAccountState { Key = identity.Key });
+            var recoveryLimitedHandler = new ScriptedHandler(request =>
+            {
+                string path = request.RequestUri?.AbsolutePath ?? "";
+                if (path.EndsWith("/v1/config", StringComparison.Ordinal))
+                    return JsonResponse("{\"schema\":2,\"enabled\":true,\"seasonId\":\"2026-11\",\"seasonResetAtMs\":0,\"luckPriorMean\":3.0}");
+                if (path.EndsWith("/v1/sync", StringComparison.Ordinal))
+                    return new HttpResponseMessage(HttpStatusCode.Unauthorized)
+                    {
+                        Content = new StringContent(
+                            "{\"schema\":1,\"accepted\":false,\"error\":\"token_required\",\"reason\":\"token_required\",\"message\":\"token recovery limited\",\"retryAfterMs\":3600000}",
+                            Encoding.UTF8, "application/json"),
+                    };
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            });
+            using (var recoveryService = new LeaderboardService(
+                syncCfg, catalog, _ => Task.FromResult(bag), () => 0, recoveryLimitedHandler))
+            {
+                recoveryService.SyncAsync(force: true, "luck", true).GetAwaiter().GetResult();
+            }
+            Assert(LeaderboardStore.LoadAccount(identity.Key).Risk == "token_recovery_limited",
+                "Device-change rate limiting must be surfaced as token_recovery_limited instead of generic sync_failed.");
+
+            LeaderboardStore.SaveAccount(new LeaderboardAccountState { Key = identity.Key });
+            var recoveryDisabledHandler = new ScriptedHandler(request =>
+            {
+                string path = request.RequestUri?.AbsolutePath ?? "";
+                if (path.EndsWith("/v1/config", StringComparison.Ordinal))
+                    return JsonResponse("{\"schema\":2,\"enabled\":true,\"seasonId\":\"2026-11\",\"seasonResetAtMs\":0,\"luckPriorMean\":3.0}");
+                if (path.EndsWith("/v1/sync", StringComparison.Ordinal))
+                    return new HttpResponseMessage(HttpStatusCode.Unauthorized)
+                    {
+                        Content = new StringContent(
+                            "{\"schema\":1,\"accepted\":false,\"error\":\"token_required\",\"reason\":\"token_required\",\"message\":\"token recovery disabled\"}",
+                            Encoding.UTF8, "application/json"),
+                    };
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            });
+            using (var recoveryService = new LeaderboardService(
+                syncCfg, catalog, _ => Task.FromResult(bag), () => 0, recoveryDisabledHandler))
+            {
+                recoveryService.SyncAsync(force: true, "luck", true).GetAwaiter().GetResult();
+            }
+            Assert(LeaderboardStore.LoadAccount(identity.Key).Risk == "token_recovery_disabled",
+                "Disabled device recovery must be surfaced as token_recovery_disabled.");
+
             var probeCfg = new Settings
             {
-                UserId = 143765,
-                PlayerId = 103242655,
-                Nickname = "Daniel兔兔",
+                UserId = 900001,
+                PlayerId = 456789012,
+                Nickname = "测试玩家",
                 ServerRegion = "cn",
                 LeaderboardApiUrl = "https://leaderboard.invalid",
             };
@@ -3914,6 +4113,32 @@ internal static class Program
         Assert(serviceSource.Contains("payload[\"self\"] = self", StringComparison.Ordinal)
                 && storeSource.Contains("[\"rejoin\"]", StringComparison.Ordinal),
             "Sync self must be merged into the board cache and the rejoin marker persisted.");
+        Assert(serviceSource.Contains("token_recovery_limited", StringComparison.Ordinal)
+                && serviceSource.Contains("token_recovery_disabled", StringComparison.Ordinal)
+                && app.Contains("leaderboardRiskText", StringComparison.Ordinal)
+                && app.Contains("leaderboard.risk.tokenRecoveryLimited", StringComparison.Ordinal)
+                && i18n.Contains("'leaderboard.risk.tokenRecoveryLimited'", StringComparison.Ordinal)
+                && i18n.Contains("'leaderboard.risk.tokenRecoveryDisabled'", StringComparison.Ordinal),
+            "Device-change rate limiting must show a dedicated prompt instead of generic sync failure.");
+        string style = ReadRepoSource("wwwroot", "style.css");
+        Assert(app.Contains("class=\"panel-box account-panel\"", StringComparison.Ordinal)
+                && app.Contains("class=\"account-row server-region-row\"", StringComparison.Ordinal)
+                && app.Contains("class=\"account-row auth-status-row\"", StringComparison.Ordinal)
+                && app.Contains("class=\"account-identity\"", StringComparison.Ordinal)
+                && app.Contains("const rowSelector = '.setting-item, .account-row';", StringComparison.Ordinal)
+                && style.Contains(".account-row {", StringComparison.Ordinal)
+                && style.Contains(".account-panel > .account-row:first-child { padding-top: 0; }", StringComparison.Ordinal)
+                && style.Contains(".account-panel > .inherit-login", StringComparison.Ordinal)
+                && !style.Contains(".settings-search-bar { position: sticky", StringComparison.Ordinal)
+                && !style.Contains(".settings-search-bar { display: flex; align-items: center; gap: 10px; padding: 0 4px 10px; margin-bottom: 6px; background:", StringComparison.Ordinal),
+            "The account card must use the rewritten flat account-row layout and the settings search bar must have no backdrop.");
+        Assert(!app.Contains("filter(entry => !entry.isSelf)", StringComparison.Ordinal)
+                && app.Contains("const self = entry.isSelf === true;", StringComparison.Ordinal)
+                && app.Contains("${self ? ' self' : ''}", StringComparison.Ordinal)
+                && app.Contains("class=\"leaderboard-self-tag\"", StringComparison.Ordinal)
+                && app.Contains("board.self && !entries.some(entry => entry.isSelf === true)", StringComparison.Ordinal)
+                && style.Contains(".leaderboard-row.self", StringComparison.Ordinal),
+            "Leaderboard rows must include and highlight self instead of filtering self out.");
         Assert(panel.Contains("return await _app.Leaderboard.SyncAsync(", StringComparison.Ordinal),
             "Re-enabling leaderboard consent must trigger an immediate sync instead of only refreshing status.");
 

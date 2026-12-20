@@ -524,6 +524,7 @@ internal sealed class LeaderboardService : IDisposable
                 {
                     account.Failures++;
                     string errReason = obj != null ? ReadString(obj["reason"]) : "";
+                    string errMessage = obj != null ? ReadString(obj["message"]) : "";
                     if (responseStatus == HttpStatusCode.Conflict)
                         account.Risk = "identity_conflict";
                     else if (responseStatus == (HttpStatusCode)429)
@@ -533,10 +534,21 @@ internal sealed class LeaderboardService : IDisposable
                         else if (string.Equals(account.Risk, "risk_pending", StringComparison.OrdinalIgnoreCase))
                             account.Risk = "";
                     }
+                    else if (responseStatus == HttpStatusCode.Unauthorized
+                        && string.Equals(errReason, "token_required", StringComparison.OrdinalIgnoreCase)
+                        && errMessage.StartsWith("token recovery", StringComparison.OrdinalIgnoreCase))
+                    {
+                        // 换设备/恢复授权被限流或服务端关闭恢复：单独标记，界面给出明确提示而不是笼统同步失败。
+                        account.Risk = errMessage.IndexOf("disabled", StringComparison.OrdinalIgnoreCase) >= 0
+                            ? "token_recovery_disabled"
+                            : "token_recovery_limited";
+                    }
                     else
                         account.Risk = "sync_failed";
                     account.Pending = true;
-                    Log.Warn("排行榜同步失败 status=" + (int)responseStatus + (string.IsNullOrEmpty(errReason) ? "" : " reason=" + errReason), "leaderboard");
+                    Log.Warn("排行榜同步失败 status=" + (int)responseStatus
+                        + (string.IsNullOrEmpty(errReason) ? "" : " reason=" + errReason)
+                        + (string.IsNullOrEmpty(errMessage) ? "" : " message=" + errMessage), "leaderboard");
                 }
                 LeaderboardStore.SaveAccount(account);
             }

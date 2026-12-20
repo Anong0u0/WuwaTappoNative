@@ -56,6 +56,20 @@ internal static partial class Program
                 float nameFontPx = 13.5f * s * (float)_remoteNameScale;
                 float pillH = Math.Max(32f * s, nameFontPx * 1.35f);
                 var pill = new RectangleF(10 * s, (RemoteCatWindow.Headroom + 179) * s - (pillH - 32 * s) / 2f, 180 * s, pillH);
+                int shadowBlur = Math.Max(2, (int)Math.Round(4 * s));
+                var shadowColor = Color.FromArgb(85, PetWindow.BlendColor(PetComposer.InkStrong, PetComposer.Cream, 0.10f));
+                using (var shadow = PreRenderedShadow.BuildRounded(
+                    Math.Max(1, (int)Math.Round(pill.Width)),
+                    Math.Max(1, (int)Math.Round(pill.Height)),
+                    Math.Max(2, (int)Math.Round(16 * s)),
+                    shadowBlur,
+                    shadowColor))
+                {
+                    int pad = shadowBlur * 2;
+                    g.DrawImageUnscaled(shadow,
+                        (int)Math.Round(pill.X) - pad,
+                        (int)Math.Round(pill.Y) - pad + (int)Math.Round(4 * s));
+                }
                 using (var path = PetComposer.Rounded(pill, 16 * s))
                 using (var brush = new SolidBrush(PetComposer.Cream))
                     g.FillPath(brush, path);

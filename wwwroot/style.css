@@ -391,7 +391,7 @@ body.panel-maximized #maxBtn .icon-restore { display: block; }
 
 /* 设置 */
 .settings-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-right: 6px; }
-.settings-search-bar { position: sticky; top: 0; z-index: 8; display: flex; align-items: center; gap: 10px; padding: 8px 4px 10px; margin-bottom: 6px; background: color-mix(in srgb, var(--cream-2) 92%, transparent); backdrop-filter: blur(4px); border-radius: 10px; }
+.settings-search-bar { display: flex; align-items: center; gap: 10px; padding: 0 4px 10px; margin-bottom: 6px; }
 .settings-search-bar .input { flex: 1 1 auto; min-width: 160px; }
 .settings-search-bar #settingsSearchCount { font-size: 12px; white-space: nowrap; }
 .settings-search-hidden { display: none !important; }
@@ -684,7 +684,24 @@ body.panel-maximized #maxBtn .icon-restore { display: block; }
 .login-card .hint { font-size: 13px; color: var(--ink-dim); line-height: 1.7; }
 .auth-paused-card { width: 470px; }
 .auth-paused-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
-.auth-status-row { padding: 8px 0; border-top: 1px solid var(--border, #eee); border-bottom: 1px solid var(--border, #eee); background: transparent; }
+/* 账号设置卡片：所有行统一由卡片内边距对齐，分隔线贯穿卡片内容区。 */
+.account-panel { display: flex; flex-direction: column; gap: 0; }
+.account-panel .setting-title { font-size: 15px; color: var(--ink); font-weight: 700; }
+.account-panel .setting-sub { font-size: 12px; color: var(--ink-dim); margin-top: 2px; }
+.account-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--border, #eee); }
+.account-panel > .account-row:first-child { padding-top: 0; }
+.account-row .setting-content { flex: none; }
+.account-identity,
+.account-login,
+.account-actions { padding: 12px 0; border-bottom: 1px solid var(--border, #eee); }
+.account-identity { display: flex; flex-direction: column; gap: 8px; }
+.account-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.account-login { display: flex; flex-direction: column; gap: 10px; }
+.account-form-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.account-form-row .input { min-width: 0; }
+.account-guest { display: flex; flex-direction: column; gap: 12px; }
+.account-guest .account-actions { padding: 0; border-bottom: 0; }
+.account-panel > .inherit-login { padding: 12px 0 2px; border-top: 0; }
 
 /* toast / modal */
 .toast-host { position: fixed; left: 50%; bottom: 34px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; z-index: 50; pointer-events: none; }

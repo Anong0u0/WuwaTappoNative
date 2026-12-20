@@ -683,7 +683,7 @@ internal static class Program
                       }))()");
                     var validState = JsonNode.Parse(JsonSerializer.Deserialize<string>(validUi))!.AsObject();
                     if (validState["notice"]!.GetValue<bool>() || validState["paused"]!.GetValue<bool>()
-                        || validState["chip"]!.GetValue<string>() != "Daniel兔兔")
+                        || validState["chip"]!.GetValue<string>() != "测试玩家")
                         throw new InvalidOperationException("Auth recovery did not clear the pause UI and restore the nickname chip.");
 
                     // 背包收藏置顶：角色/配件/表情分类里，收藏物品应进入最上方的“收藏”组。
@@ -1263,6 +1263,8 @@ internal static class Program
                         rows: [...document.querySelectorAll('#leaderboardList .leaderboard-row')].map(x => (x.textContent || '').replace(/\s+/g, ' ').trim()),
                         self: !!document.querySelector('.leaderboard-rankbar .leaderboard-row.self'),
                         listSelf: !!document.querySelector('#leaderboardList .leaderboard-row.self'),
+                        listSelfTag: !!document.querySelector('#leaderboardList .leaderboard-row.self .leaderboard-self-tag'),
+                        listSelfText: document.querySelector('#leaderboardList .leaderboard-row.self')?.textContent || '',
                         xss: !!document.querySelector('#leaderboardList img'),
                         literal: [...document.querySelectorAll('#leaderboardList .leaderboard-row')].some(x => (x.textContent || '').includes('<img')),
                         help: document.getElementById('lbLuckHelp')?.textContent.trim() || '',
@@ -1321,7 +1323,9 @@ internal static class Program
                         || !lbUi["rankbar"]!.GetValue<string>().Contains("#3", StringComparison.Ordinal)
                         || !lbUi["rankbar"]!.GetValue<string>().Contains("（我）", StringComparison.Ordinal)
                         || !lbUi["rankbar"]!.GetValue<string>().Contains("82", StringComparison.Ordinal)
-                        || lbUi["listSelf"]!.GetValue<bool>()
+                        || !lbUi["listSelf"]!.GetValue<bool>()
+                        || !lbUi["listSelfTag"]!.GetValue<bool>()
+                        || !lbUi["listSelfText"]!.GetValue<string>().Contains("测试玩家", StringComparison.Ordinal)
                         || !lbUi["collectionHelp"]!.GetValue<bool>()
                         || !lbUi["big"]!.AsArray().Any(x => x!.GetValue<string>().Contains('%')))
                         throw new InvalidOperationException("Leaderboard page did not render tabs/disclaimer/rows/self: " + lbUiJson);
@@ -1939,8 +1943,8 @@ internal static class Program
             ["paused"] = false,
             ["canParticipate"] = true,
             ["region"] = "cn",
-            ["nickname"] = "Daniel兔兔",
-            ["maskedUid"] = "103****55",
+            ["nickname"] = "测试玩家",
+            ["maskedUid"] = "456****12",
             ["season"] = "2026-11",
             ["risk"] = "",
         };
@@ -1993,14 +1997,14 @@ internal static class Program
             {
                 new JsonObject { ["rank"] = 1, ["nickname"] = "欧皇A", ["maskedUid"] = "100****01", ["score"] = collection ? 92.5 : 96, ["luckIndex"] = 96, ["chestCount"] = 66, ["rarityCounts"] = new JsonObject { ["common"] = 50, ["uncommon"] = 12, ["rare"] = 3, ["epic"] = 1 }, ["ownedCount"] = 72 },
                 new JsonObject { ["rank"] = 2, ["nickname"] = "欧皇B", ["maskedUid"] = "100****02", ["score"] = collection ? 88.1 : 88, ["luckIndex"] = 88, ["chestCount"] = 51, ["rarityCounts"] = new JsonObject { ["common"] = 40, ["uncommon"] = 9, ["rare"] = 2, ["epic"] = 0 }, ["ownedCount"] = 69 },
-                new JsonObject { ["rank"] = 3, ["nickname"] = "Daniel兔兔", ["maskedUid"] = "103****55", ["score"] = collection ? 64.2 : 82, ["luckIndex"] = 82, ["chestCount"] = 42, ["rarityCounts"] = new JsonObject { ["common"] = 32, ["uncommon"] = 7, ["rare"] = 2, ["epic"] = 1 }, ["ownedCount"] = 52, ["isSelf"] = true },
+                new JsonObject { ["rank"] = 3, ["nickname"] = "测试玩家", ["maskedUid"] = "456****12", ["score"] = collection ? 64.2 : 82, ["luckIndex"] = 82, ["chestCount"] = 42, ["rarityCounts"] = new JsonObject { ["common"] = 32, ["uncommon"] = 7, ["rare"] = 2, ["epic"] = 1 }, ["ownedCount"] = 52, ["isSelf"] = true },
                 new JsonObject { ["rank"] = 4, ["nickname"] = "<img src=x onerror=window.__lbXss=1>恶意昵称", ["maskedUid"] = "100****04", ["score"] = collection ? 40.0 : 45, ["luckIndex"] = 45, ["chestCount"] = 21, ["rarityCounts"] = new JsonObject { ["common"] = 18, ["uncommon"] = 2, ["rare"] = 1, ["epic"] = 0 }, ["ownedCount"] = 33 },
             };
             board = new JsonObject
             {
                 ["updatedAt"] = "2026-11-28 10:00",
                 ["entries"] = entries,
-                ["self"] = new JsonObject { ["rank"] = 3, ["nickname"] = "Daniel兔兔", ["maskedUid"] = "103****55", ["score"] = collection ? 64.2 : 82, ["luckIndex"] = 82, ["rawAverage"] = 1.32, ["chestCount"] = 42, ["rarityCounts"] = new JsonObject { ["common"] = 32, ["uncommon"] = 7, ["rare"] = 2, ["epic"] = 1 } },
+                ["self"] = new JsonObject { ["rank"] = 3, ["nickname"] = "测试玩家", ["maskedUid"] = "456****12", ["score"] = collection ? 64.2 : 82, ["luckIndex"] = 82, ["rawAverage"] = 1.32, ["chestCount"] = 42, ["rarityCounts"] = new JsonObject { ["common"] = 32, ["uncommon"] = 7, ["rare"] = 2, ["epic"] = 1 } },
             };
         }
         return new JsonObject
@@ -2011,8 +2015,8 @@ internal static class Program
             ["paused"] = lb["paused"]?.DeepClone() ?? false,
             ["canParticipate"] = lb["canParticipate"]?.DeepClone() ?? true,
             ["region"] = lb["region"]?.DeepClone() ?? "cn",
-            ["nickname"] = lb["nickname"]?.DeepClone() ?? "Daniel兔兔",
-            ["maskedUid"] = lb["maskedUid"]?.DeepClone() ?? "103****55",
+            ["nickname"] = lb["nickname"]?.DeepClone() ?? "测试玩家",
+            ["maskedUid"] = lb["maskedUid"]?.DeepClone() ?? "456****12",
             ["season"] = "2026-11",
             ["risk"] = lb["risk"]?.DeepClone() ?? "",
             ["local"] = local,

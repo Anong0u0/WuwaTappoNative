@@ -15,8 +15,39 @@ namespace WuwatappoNative.Pet;
 public sealed class RemoteCatWindow : Form
 {
     public const int CatW = 200, CatH = 211, Headroom = 130;
-    public const int W = CatW, H = CatH + Headroom;
+    /// <summary>昵称条下方额外透明边距，用于和主角底栏一致的预渲染软阴影。</summary>
+    public const int NameBarShadowMargin = 10;
+    /// <summary>可见舞台高度（头顶净空 + 角色/昵称条），不含底部阴影边距。</summary>
+    public const int StageH = CatH + Headroom;
+    public const int W = CatW, H = StageH + NameBarShadowMargin;
     public const int CatSize = 200;
+    const float NameFontBasePx = 13.5f;
+    const float NameBarBaseHeight = 32f;
+    const float NameBarBaseTop = 179f;
+
+    /// <summary>昵称条高度（逻辑像素）；与 ComposeInto 的绘制公式共用，避免底部对齐算出两套结果。</summary>
+    internal static float NameBarHeight(double nameScale)
+        => Math.Max(NameBarBaseHeight, NameFontBasePx * (float)nameScale * 1.35f);
+
+    /// <summary>
+    /// 昵称条底边相对窗口顶部的比例（以 CatSize 为基准）。
+    /// 绘制时昵称条底边 = Headroom + 179 + (pillH + 32) / 2；此前少算了一半基础高度，
+    /// 导致拖到任务栏附近时窗口底部下沉 16px。
+    /// </summary>
+    internal static double BarBottomFraction(double nameScale)
+    {
+        float pillH = NameBarHeight(nameScale);
+        // 昵称条过大时会被可见舞台底边裁掉，可见下沿不能超过阴影边距上方。
+        double barBottom = Math.Min(StageH, Headroom + NameBarBaseTop + (pillH + NameBarBaseHeight) / 2.0);
+        return (barBottom - Headroom) / CatSize;
+    }
+
+    /// <summary>指定底栏可见性和身体下沿时的可见下沿比例，供布局/吸附/测试共用。</summary>
+    internal static double VisibleBottomFraction(bool barVisible, double bodyBottomFraction, double nameScale)
+    {
+        if (!barVisible) return bodyBottomFraction;
+        return Math.Max(bodyBottomFraction, BarBottomFraction(nameScale));
+    }
     readonly RoomMember _member;
     readonly PetImageLoader _loader;
     readonly Catalog _catalog;
@@ -57,6 +88,9 @@ public sealed class RemoteCatWindow : Form
     (Size Size, float Scale, bool Mirror, Image Head) _headLayerKey;
     // 渲染 OOM 后 10 秒内不重试，避免 CatPainter 连续调度造成异常风暴。
     long _renderBlockedUntilMs;
+    /// <summary>昵称条软阴影只在尺寸/颜色变化时重建，绘制热路径直接贴图。</summary>
+    Bitmap _pillShadow;
+    (int W, int H, int Radius, int Blur, int Color) _pillShadowKey;
     (Size Size, Image Body1, Image Body2, Image Body3, Image Accessory, double X, double Y, float Scale, double NameScale, bool BarVisible, string Nickname, bool Selected, bool Mirror, Color PillColor, Color PillTextColor) _baseFrameKey;
     float _scale = 1f;
     bool _dragging;
@@ -702,6 +736,27 @@ public sealed class RemoteCatWindow : Form
         _headLayerKey = default;
     }
 
+    /// <summary>昵称条下方的预渲染软阴影，与主角底栏阴影保持同一套颜色和模糊参数。</summary>
+    void DrawPillShadow(Graphics g, float s, RectangleF pill)
+    {
+        int width = Math.Max(1, (int)Math.Round(pill.Width));
+        int height = Math.Max(1, (int)Math.Round(pill.Height));
+        int radius = Math.Max(2, (int)Math.Round(16 * s));
+        int blur = Math.Max(2, (int)Math.Round(4 * s));
+        var shadowColor = Color.FromArgb(85, PetWindow.BlendColor(PetComposer.InkStrong, _pillColor, 0.10f));
+        var key = (width, height, radius, blur, shadowColor.ToArgb());
+        if (_pillShadow == null || _pillShadowKey != key)
+        {
+            _pillShadow?.Dispose();
+            _pillShadow = PreRenderedShadow.BuildRounded(width, height, radius, blur, shadowColor);
+            _pillShadowKey = key;
+        }
+        int pad = blur * 2;
+        g.DrawImageUnscaled(_pillShadow,
+            (int)Math.Round(pill.X) - pad,
+            (int)Math.Round(pill.Y) - pad + (int)Math.Round(4 * s));
+    }
+
     /// <summary>
     /// 把当前头部（含缩放/镜像）渲染到整窗大小的透明层并缓存。
     /// 供眨眼和表情动画每帧复用，避免在每一个 Compose 里重复做双三次缩放。
@@ -813,9 +868,10 @@ public sealed class RemoteCatWindow : Form
 
                 if (_barVisible)
                 {
-                    float nameFontPx = 13.5f * s * (float)_remoteNameScale;
-                    float pillH = Math.Max(32f * s, nameFontPx * 1.35f);
-                    var pill = new RectangleF(10 * s, (Headroom + 179) * s - (pillH - 32 * s) / 2f, 180 * s, pillH);
+                    float nameFontPx = NameFontBasePx * s * (float)_remoteNameScale;
+                    float pillH = s * NameBarHeight(_remoteNameScale);
+                    var pill = new RectangleF(10 * s, (Headroom + NameBarBaseTop) * s - (pillH - NameBarBaseHeight * s) / 2f, 180 * s, pillH);
+                    DrawPillShadow(g, s, pill);
                     using (var path = PetComposer.Rounded(pill, 16 * s))
                     using (var brush = new SolidBrush(_pillColor))
                         g.FillPath(brush, path);
@@ -873,6 +929,25 @@ public sealed class RemoteCatWindow : Form
             if (!_topmost) cp.ExStyle &= ~0x00000008;
             return cp;
         }
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        // 昵称条下方的阴影透明边距不参与命中，避免新增的 10px 挡住桌面/游戏点击。
+        if (m.Msg == 0x0084)
+        {
+            long lp = m.LParam.ToInt64();
+            var screen = new Point((short)(lp & 0xFFFF), (short)((lp >> 16) & 0xFFFF));
+            var client = PointToClient(screen);
+            float s = Width / (float)W;
+            int contentBottom = (int)Math.Round((Headroom + CatSize * VisibleBottomFraction()) * s);
+            if (client.Y >= contentBottom)
+            {
+                m.Result = (IntPtr)(-1); // HTTRANSPARENT
+                return;
+            }
+        }
+        base.WndProc(ref m);
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -985,15 +1060,7 @@ public sealed class RemoteCatWindow : Form
 
     /// <summary>角色可见下沿占 CatSize 的比例；昵称底栏显示时取角色与底栏的较大值。</summary>
     internal double VisibleBottomFraction()
-    {
-        double fraction = BodyVisibleBottomFraction();
-        if (!_barVisible) return fraction;
-        float nameFontPx = 13.5f * (float)_remoteNameScale;
-        float pillH = Math.Max(32f, nameFontPx * 1.35f);
-        double barBottom = Headroom + 179 + pillH / 2f;
-        double barFraction = (barBottom - Headroom) / CatSize;
-        return Math.Max(fraction, barFraction);
-    }
+        => VisibleBottomFraction(_barVisible, BodyVisibleBottomFraction(), _remoteNameScale);
 
     protected override void OnMouseUp(MouseEventArgs e)
     {
@@ -1045,6 +1112,8 @@ public sealed class RemoteCatWindow : Form
         _hoverFadeAnimTimer.Dispose();
         DisposeBaseFrames();
         DisposeHeadLayer();
+        try { _pillShadow?.Dispose(); } catch { }
+        _pillShadow = null;
         _surface.Dispose();
         base.OnClosed(e);
     }

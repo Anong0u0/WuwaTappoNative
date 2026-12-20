@@ -72,6 +72,7 @@ public sealed class PetWindow : Form
     bool _guestMode;
     string _clockText = "";
     long _clockBucket = -1;
+    bool _clockNoBlink;
     string _clockShownText = "";
     int _bodyFrame = 1, _headFrame = 1;
     bool _dragging, _moved;
@@ -450,13 +451,25 @@ public sealed class PetWindow : Form
     string CurrentClockText()
     {
         var localNow = DateTime.Now;
-        long bucket = localNow.Ticks / TimeSpan.TicksPerSecond;
-        if (bucket == _clockBucket) return _clockText;
-        // 冒号按秒的奇偶显隐（亮 1 秒、暗 1 秒）；隐藏时用空格占位，保持数字宽度和布局基本稳定。
-        string separator = localNow.Second % 2 == 0 ? ":" : " ";
-        _clockText = localNow.ToString("HH") + separator + localNow.ToString("mm");
+        bool noBlink = _cfg.BarClockNoBlink;
+        long bucket = noBlink
+            ? localNow.Ticks / TimeSpan.TicksPerMinute
+            : localNow.Ticks / TimeSpan.TicksPerSecond;
+        if (bucket == _clockBucket && noBlink == _clockNoBlink) return _clockText;
+        _clockText = FormatClockText(localNow, noBlink);
         _clockBucket = bucket;
+        _clockNoBlink = noBlink;
         return _clockText;
+    }
+
+    /// <summary>
+    /// 底栏时间格式：HH:mm。默认冒号按秒奇偶显隐（亮 1 秒、暗 1 秒），
+    /// 开启「冒号不闪烁」后冒号常亮；隐藏时用空格占位，保持数字宽度和布局基本稳定。
+    /// </summary>
+    internal static string FormatClockText(DateTime localNow, bool noBlink)
+    {
+        string separator = noBlink || localNow.Second % 2 == 0 ? ":" : " ";
+        return localNow.ToString("HH") + separator + localNow.ToString("mm");
     }
 
     /// <summary>
@@ -3693,7 +3706,7 @@ public sealed class PetWindow : Form
                 cat.PositionStrategyRequested += SetGridAutoFill;
                 cat.SetGridAlignment(_cfg.AlignPetsToGrid, _cfg.GridAutoFill);
             cat.EdgeSnapEnabled = _cfg.SnapToScreenEdges;
-                cat.Location = PlaceNewCat(id);
+                cat.Location = PlaceNewCat(id, cat);
                 cat.DragStarted += OnCatDragStarted;
                 cat.DragMoved += OnCatDragMoved;
                 cat.DragEnded += OnCatDragEnded;
@@ -3840,7 +3853,7 @@ public sealed class PetWindow : Form
             cat.PositionStrategyRequested += SetGridAutoFill;
             cat.SetGridAlignment(_cfg.AlignPetsToGrid, _cfg.GridAutoFill);
             cat.EdgeSnapEnabled = _cfg.SnapToScreenEdges;
-            cat.Location = PlaceNewCompanion(companion);
+            cat.Location = PlaceNewCompanion(companion, cat);
             cat.DragStarted += OnCatDragStarted;
             cat.DragMoved += OnCatDragMoved;
             cat.DragEnded += OnCatDragEnded;
@@ -3901,7 +3914,7 @@ public sealed class PetWindow : Form
         FlushPendingZOrderRestack();
     }
 
-    Point PlaceNewCompanion(CompanionPet companion)
+    Point PlaceNewCompanion(CompanionPet companion, RemoteCatWindow cat)
     {
         bool wasCustom = IsCustomPetPosition(companion.SyntheticId);
         var stored = StoredPoint(CompanionKey(companion.Id));
@@ -3914,9 +3927,9 @@ public sealed class PetWindow : Form
             if (!string.Equals(screen.DeviceName, ConfiguredScreen().DeviceName, StringComparison.OrdinalIgnoreCase))
                 stored = null;
         }
-        if (stored.HasValue && !HasSignificantOverlap(CatVisibleRectAt(stored.Value), VisibleCatRects()))
+        if (stored.HasValue && !HasSignificantOverlap(CatVisibleRectAt(stored.Value, cat.VisibleBottomFraction()), VisibleCatRects()))
             return stored.Value;
-        var point = DefaultCatPoint();
+        var point = DefaultCatPoint(cat);
         string key = CompanionKey(companion.Id);
         _cfg.CompanionPositions[key] = new[] { point.X, point.Y };
         // 手动摆过的伙伴即使因碰撞重新落位，也保留 custom 标记，避免 F8 default 再次搬走。
@@ -4054,12 +4067,12 @@ public sealed class PetWindow : Form
         return false;
     }
 
-    Rectangle CatVisibleRectAt(Point location)
+    Rectangle CatVisibleRectAt(Point location, double visibleBottomFraction = 1.0)
     {
         float s = RemoteScaleFactor;
         int w = (int)Math.Round(RemoteCatWindow.W * s);
         int head = (int)Math.Round(RemoteCatWindow.Headroom * s);
-        int catH = (int)Math.Round(RemoteCatWindow.CatH * s);
+        int catH = PetLayoutLogic.VisibleHeight(RemoteCatWindow.CatSize, visibleBottomFraction, s);
         return new Rectangle(location.X, location.Y + head, w, catH);
     }
 
@@ -4075,7 +4088,7 @@ public sealed class PetWindow : Form
         return list;
     }
 
-    Point PlaceNewCat(long id)
+    Point PlaceNewCat(long id, RemoteCatWindow cat)
     {
         var stored = StoredCatPoint(id);
         // 默认位置成员如果还保存着旧屏幕的坐标，换屏后按当前“显示屏幕”重新落位；
@@ -4088,10 +4101,10 @@ public sealed class PetWindow : Form
             if (!string.Equals(screen.DeviceName, ConfiguredScreen().DeviceName, StringComparison.OrdinalIgnoreCase))
                 stored = null;
         }
-        if (stored.HasValue && !HasSignificantOverlap(CatVisibleRectAt(stored.Value), VisibleCatRects()))
+        if (stored.HasValue && !HasSignificantOverlap(CatVisibleRectAt(stored.Value, cat.VisibleBottomFraction()), VisibleCatRects()))
             return stored.Value;
 
-        var point = DefaultCatPoint();
+        var point = DefaultCatPoint(cat);
         // 保存自动安排的位置；下次回房时优先恢复，若与后来的人冲突再重新安排。
         _cfg.MemberPositions[CatKey(id)] = new[] { point.X, point.Y };
         _cfg.MemberCustomPositions.Remove(CatKey(id));
@@ -4102,58 +4115,37 @@ public sealed class PetWindow : Form
     /// <summary>
     /// 新成员默认从“显示屏幕”设置的屏幕右下角开始摆放：横向时贴着工作区底边从右往左，
     /// 排满后向上换行；纵向时贴着工作区右边，第一列从右下往上，排满后向左换列并从顶部往下。
+    /// 与重置排序共用同一套间距和可见下沿规则，避免重置后新角色按旧步长找不到空位而跳到上一行。
     /// 不能跟随主桌宠当前位置，否则用户把主桌宠拖到别的屏幕后，新成员会出现在错误屏幕。
     /// 碰撞按桌宠实际可见区域判断，透明的气泡净空不占位置；本机桌宠也视为已占位。
     /// </summary>
-    Point DefaultCatPoint()
+    Point DefaultCatPoint(RemoteCatWindow cat)
     {
         float s = RemoteScaleFactor;
         int w = (int)Math.Round(RemoteCatWindow.W * s);
-        int h = (int)Math.Round(RemoteCatWindow.H * s);
         int head = (int)Math.Round(RemoteCatWindow.Headroom * s);
-        int catH = (int)Math.Round(RemoteCatWindow.CatH * s);
-        int gap = Math.Max(4, (int)Math.Round(8 * s));
-        int stepX = Math.Max(1, w + gap);
-        int stepY = Math.Max(1, catH + gap);
+        int gap = PetLayoutLogic.Gap(s);
+        int visibleHeight = PetLayoutLogic.VisibleHeight(
+            RemoteCatWindow.CatSize,
+            cat != null ? cat.VisibleBottomFraction() : RemoteCatWindow.VisibleBottomFraction(true, 1.0, _cfg.RemoteNameScale),
+            s);
+        int rowHeight = Math.Max(1, (int)Math.Round(RemoteCatWindow.CatH * s));
+        bool vertical = string.Equals(_cfg.CatLayout, "vertical", StringComparison.OrdinalIgnoreCase);
+        if (!vertical)
+        {
+            float ms = Width / (float)PetComposer.WindowW;
+            int mainVisibleW = (int)Math.Round(PetComposer.CatSize * ms);
+            int mainVisibleH = (int)Math.Round(PetComposer.CatSize * ms);
+            bool mainLarger = mainVisibleW > w + gap || mainVisibleH > rowHeight + gap;
+            // 与 ResetCatOrder 一致：主角底栏可见时横向统一按窗口底边对齐，避免隐藏昵称条的新角色单独下沉。
+            if (!_cfg.HideMainBar || mainLarger) visibleHeight = rowHeight;
+        }
         var wa = ConfiguredScreen().WorkingArea;
-
         var taken = VisibleCatRects();
 
-        if (string.Equals(_cfg.CatLayout, "vertical", StringComparison.OrdinalIgnoreCase))
-        {
-            int columnRight = wa.Right;
-            bool firstColumn = true;
-            for (int col = 0; col < 32; col++)
-            {
-                int start = firstColumn ? wa.Bottom - catH : wa.Top;
-                int end = firstColumn ? wa.Top : wa.Bottom - catH;
-                for (int y = start; firstColumn ? y >= end : y <= end; y += firstColumn ? -stepY : stepY)
-                {
-                    int x = columnRight - w;
-                    if (x < wa.Left) break;
-                    var slot = new Rectangle(x, y, w, catH);
-                    if (!HasSignificantOverlap(slot, taken)) return new Point(x, y - head);
-                }
-                firstColumn = false;
-                columnRight -= stepX;
-                if (columnRight - w < wa.Left) break;
-            }
-            return new Point(wa.Left, wa.Top);
-        }
-
-        int startX = wa.Right - w;
-        int startY = wa.Bottom - h;
-        for (int row = 0; row < 32; row++)
-        {
-            int y = startY - row * stepY;
-            if (y < wa.Top) break;
-            for (int x = startX; x >= wa.Left; x -= stepX)
-            {
-                var slot = new Rectangle(x, y + head, w, catH);
-                if (!HasSignificantOverlap(slot, taken)) return new Point(x, y);
-            }
-        }
-        return new Point(wa.Left, wa.Top);
+        if (vertical)
+            return PetLayoutLogic.NextVertical(wa, w, head, visibleHeight, taken, gap);
+        return PetLayoutLogic.NextHorizontal(wa, w, head, visibleHeight, rowHeight, taken, gap);
     }
 
     /// <summary>托盘/右键菜单切换排列方向；切换后立即按新方向重排桌宠。</summary>
@@ -4192,7 +4184,7 @@ public sealed class PetWindow : Form
         var wa = (targetScreen ?? ConfiguredScreen()).WorkingArea;
         float s = RemoteScaleFactor;
         float ms = Width / (float)PetComposer.WindowW;
-        int gap = Math.Max(6, (int)Math.Round(10 * s));
+        int gap = PetLayoutLogic.Gap(s);
 
         // 主窗口右侧有透明边距和宝箱按钮；用实际内容右边界定位，避免主角看起来没贴住屏幕。
         int mainContentRight = (int)Math.Round(Math.Max(PetComposer.ToolbarX + PetComposer.ToolbarW, PetComposer.ChestRightRect.Right) * ms);
@@ -4229,69 +4221,84 @@ public sealed class PetWindow : Form
             int rw = Math.Max(1, (int)Math.Round(RemoteCatWindow.W * s));
             int catH = Math.Max(1, (int)Math.Round(RemoteCatWindow.CatH * s));
             int head = (int)Math.Round(RemoteCatWindow.Headroom * s);
-            int leftLimit = wa.Left;
             int mainVisibleH = (int)Math.Round(PetComposer.CatSize * ms);
             // 主角比联机角色大时，其他角色先贴屏幕边缘排好，主角单独放到整排/列的外侧。
             bool mainLargerThanRemote = mainVisibleW > rw + gap || mainVisibleH > catH + gap;
 
-            if (string.Equals(_cfg.CatLayout, "vertical", StringComparison.OrdinalIgnoreCase))
+            // 每个角色按实际可见下沿（昵称条或角色 alpha 下沿）参与排版；隐藏底栏时不会留下整条空位，
+            // 也不会因为按主角窗口矩形推导而把其他角色推进任务栏。
+            // 横向且主角底栏可见时统一按窗口底边对齐，隐藏昵称条的角色不会单独下沉到任务栏；
+            // 只有主角底栏隐藏、主角又留在底部时，隐藏昵称条的角色才需要按脚底对齐任务栏。
+            bool vertical = string.Equals(_cfg.CatLayout, "vertical", StringComparison.OrdinalIgnoreCase);
+            bool mainBarHiddenAtBottom = _cfg.HideMainBar && !mainLargerThanRemote;
+            var visibleSizes = new List<Size>(layoutItems.Count);
+            foreach (var item in layoutItems)
+            {
+                RemoteCatWindow cat = null;
+                bool barVisible;
+                if (item.Companion)
+                {
+                    _companionCats.TryGetValue(item.Id, out cat);
+                    var companion = CompanionBySynthetic(item.Id);
+                    barVisible = companion != null && CompanionBarVisible(companion);
+                }
+                else
+                {
+                    _cats.TryGetValue(item.Id, out cat);
+                    barVisible = !_cfg.HideRemoteBars;
+                }
+                double fraction = cat != null
+                    ? cat.VisibleBottomFraction()
+                    : RemoteCatWindow.VisibleBottomFraction(barVisible, 1.0, _cfg.RemoteNameScale);
+                int visibleHeight = PetLayoutLogic.VisibleHeight(RemoteCatWindow.CatSize, fraction, s);
+                int layoutHeight = vertical || mainBarHiddenAtBottom ? visibleHeight : catH;
+                visibleSizes.Add(new Size(rw, layoutHeight));
+            }
+
+            List<Point> points;
+            if (vertical)
             {
                 // 第一列从底部往上排；排满后向左换列，从工作区顶部往下排。
-                int columnRight = wa.Right;
                 int cursorBottom = mainLargerThanRemote
                     ? wa.Bottom
                     : localY + (int)Math.Round(PetComposer.CatY * ms) - gap;
-                int topCursor = wa.Top;
-                int blockLeft = int.MaxValue;
-                bool firstColumn = true;
+                points = PetLayoutLogic.ArrangeVertical(wa, visibleSizes, head, gap, wa.Right, cursorBottom);
+            }
+            else
+            {
+                // 底部横排：其他成员和自定义伙伴先从右侧底部排；主角默认贴右下。
+                // 主角明显更大时，把其他角色完整排在底部，主角单独移到整排上方。
+                // 每一行都让可见下沿贴住工作区底边，主角色隐藏底栏时其他角色不会再跟着下沉。
+                int rightEdge = mainLargerThanRemote ? wa.Right : localX + mainVisibleOffsetX - gap;
+                points = PetLayoutLogic.ArrangeHorizontal(wa, visibleSizes, head, gap, rightEdge, wa.Bottom);
+            }
 
-                foreach (var item in layoutItems)
+            int blockLeft = int.MaxValue;
+            int blockTop = int.MaxValue;
+            for (int i = 0; i < points.Count && i < layoutItems.Count; i++)
+            {
+                var item = layoutItems[i];
+                var point = points[i];
+                if (item.Companion)
                 {
-                    int visibleTop;
-                    if (firstColumn)
-                    {
-                        if (cursorBottom - catH >= wa.Top)
-                        {
-                            visibleTop = cursorBottom - catH;
-                            cursorBottom -= catH + gap;
-                        }
-                        else
-                        {
-                            firstColumn = false;
-                            columnRight -= rw + gap;
-                            if (columnRight - rw < leftLimit) break;
-                            visibleTop = wa.Top;
-                            topCursor = wa.Top + catH + gap;
-                        }
-                    }
-                    else
-                    {
-                        if (topCursor + catH > wa.Bottom)
-                        {
-                            columnRight -= rw + gap;
-                            if (columnRight - rw < leftLimit) break;
-                            topCursor = wa.Top;
-                        }
-                        visibleTop = topCursor;
-                        topCursor += catH + gap;
-                    }
-
-                    int x = Math.Max(leftLimit, columnRight - rw);
-                    int y = visibleTop - head;
-                    if (item.Companion)
-                    {
-                        if (_companionCats.TryGetValue(item.Id, out var companionCat)) companionCat.Location = new Point(x, y);
-                        _cfg.CompanionPositions[item.Key] = new[] { x, y };
-                    }
-                    else
-                    {
-                        if (_cats.TryGetValue(item.Id, out var cat)) cat.Location = new Point(x, y);
-                        _cfg.MemberPositions[item.Key] = new[] { x, y };
-                    }
-                    if (mainLargerThanRemote) blockLeft = Math.Min(blockLeft, x);
+                    if (_companionCats.TryGetValue(item.Id, out var companionCat)) companionCat.Location = point;
+                    _cfg.CompanionPositions[item.Key] = new[] { point.X, point.Y };
                 }
+                else
+                {
+                    if (_cats.TryGetValue(item.Id, out var cat)) cat.Location = point;
+                    _cfg.MemberPositions[item.Key] = new[] { point.X, point.Y };
+                }
+                if (mainLargerThanRemote)
+                {
+                    if (vertical) blockLeft = Math.Min(blockLeft, point.X);
+                    else blockTop = Math.Min(blockTop, point.Y + head);
+                }
+            }
 
-                if (mainLargerThanRemote && blockLeft != int.MaxValue)
+            if (mainLargerThanRemote)
+            {
+                if (vertical && blockLeft != int.MaxValue)
                 {
                     // 右侧列保持不动，主角整体移到这些角色的左侧。
                     int mainVisibleRightTarget = blockLeft - gap;
@@ -4299,50 +4306,7 @@ public sealed class PetWindow : Form
                     Location = new Point(localX, localY);
                     _cfg.PetX = localX;
                 }
-            }
-            else
-            {
-                // 底部横排：其他成员和自定义伙伴先从右侧底部排；主角默认贴右下。
-                // 主角明显更大时，把其他角色完整排在底部，主角单独移到整排上方。
-                int rowStep = Math.Max(1, catH + gap);
-                int rightEdge = mainLargerThanRemote ? wa.Right : localX + mainVisibleOffsetX - gap;
-                // 按主角实际猫体底边定位，避免远程猫窗口的 11px 底部留白和缩放取整造成 1px 错位。
-                int mainCatBottom = localY + (int)Math.Round(PetComposer.CatY * ms) + (int)Math.Round(PetComposer.CatSize * ms);
-                int remoteHead = (int)Math.Round(RemoteCatWindow.Headroom * s);
-                int remoteCatSize = (int)Math.Round(RemoteCatWindow.CatSize * s);
-                int baseY = mainLargerThanRemote
-                    ? Math.Max(wa.Top, wa.Bottom - remoteHead - remoteCatSize)
-                    : Math.Max(wa.Top, mainCatBottom - remoteHead - remoteCatSize);
-                int cursorRight = rightEdge;
-                int row = 0;
-                int blockTop = int.MaxValue;
-
-                foreach (var item in layoutItems)
-                {
-                    int rawX = cursorRight - rw;
-                    if (rawX < leftLimit && cursorRight != rightEdge)
-                    {
-                        row++;
-                        cursorRight = rightEdge;
-                        rawX = cursorRight - rw;
-                    }
-                    int x = Math.Max(leftLimit, rawX);
-                    int y = Math.Max(wa.Top, baseY - row * rowStep);
-                    if (item.Companion)
-                    {
-                        if (_companionCats.TryGetValue(item.Id, out var companionCat)) companionCat.Location = new Point(x, y);
-                        _cfg.CompanionPositions[item.Key] = new[] { x, y };
-                    }
-                    else
-                    {
-                        if (_cats.TryGetValue(item.Id, out var cat)) cat.Location = new Point(x, y);
-                        _cfg.MemberPositions[item.Key] = new[] { x, y };
-                    }
-                    if (mainLargerThanRemote) blockTop = Math.Min(blockTop, y + remoteHead);
-                    cursorRight = x - gap;
-                }
-
-                if (mainLargerThanRemote && blockTop != int.MaxValue)
+                else if (!vertical && blockTop != int.MaxValue)
                 {
                     // 底部两排保持不动，主角整体上移到这些角色的上方外侧。
                     localY = blockTop - gap - (int)Math.Round((PetComposer.CatY + PetComposer.CatSize) * ms);
@@ -4474,7 +4438,7 @@ public sealed class PetWindow : Form
                 }
             }
         }
-        return DefaultCatPoint();
+        return DefaultCatPoint(cat);
     }
 
     /// <summary>把单个联机角色/自定义伙伴吸附到最近网格；主角色不调用。</summary>

@@ -170,7 +170,10 @@ internal static partial class Program
         foreach (float scale in new[] { 1f, 1.25f, 2f, 0.25f })
         {
             Field(window, "_scale").SetValue(window, scale);
-            using var actual = new Bitmap((int)(200 * scale), (int)(341 * scale), PixelFormat.Format32bppPArgb);
+            using var actual = new Bitmap(
+                (int)Math.Round(RemoteCatWindow.W * scale),
+                (int)Math.Round(RemoteCatWindow.H * scale),
+                PixelFormat.Format32bppPArgb);
             using var expected = new Bitmap(actual.Width, actual.Height, PixelFormat.Format32bppPArgb);
             void Verify(string label)
             {

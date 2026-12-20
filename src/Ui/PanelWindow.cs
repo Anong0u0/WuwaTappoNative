@@ -717,6 +717,7 @@ public sealed class PanelWindow : Form
             hideOtherPets = _app.Cfg.HideOtherPets,
             hideMainBar = _app.Cfg.HideMainBar,
             barShowClock = _app.Cfg.BarShowClock,
+            barClockNoBlink = _app.Cfg.BarClockNoBlink,
             hideRemoteBars = _app.Cfg.HideRemoteBars,
             snapToScreenEdges = _app.Cfg.SnapToScreenEdges,
             separateBarHotkeys = _app.Cfg.SeparateBarHotkeys,
@@ -1773,6 +1774,7 @@ public sealed class PanelWindow : Form
                         case "newbieGuideShown": cfg.NewbieGuideShown = ApiClient.ReadBool(kv.Value); break;
                         case "hideMainBar": cfg.HideMainBar = ApiClient.ReadBool(kv.Value); break;
                         case "barShowClock": cfg.BarShowClock = ApiClient.ReadBool(kv.Value); break;
+                        case "barClockNoBlink": cfg.BarClockNoBlink = ApiClient.ReadBool(kv.Value); break;
                         case "hideRemoteBars": cfg.HideRemoteBars = ApiClient.ReadBool(kv.Value); break;
                         case "snapToScreenEdges": cfg.SnapToScreenEdges = ApiClient.ReadBool(kv.Value); break;
                         case "separateBarHotkeys":
