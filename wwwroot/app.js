@@ -7157,42 +7157,31 @@
           target="_blank" rel="noreferrer" title="${esc(tr('widgets.help', '查看 AI 提示词与接入说明'))}">?</a>
       </div>`;
 
-    async function save(next, error) {
-      if (next.filter(w => w.enabled && w.anchor === 'bar').length > 1) {
-        error.textContent = tr('widgets.conflict', '请先停用当前底栏模块，或改用角色叠图');
-        return false;
-      }
-      if (error) error.textContent = '';
+    async function save(next) {
       const previous = items;
       items = next;
       try {
-        await call('widgets.save', { items: next });
+        await tryCall('widgets.save', { items: next });
         return true;
-      } catch (e) {
-        if (items === next) {
-          items = previous;
-          if (error) error.textContent = e.message;
-          else toast(e.message, 'err');
-        }
+      } catch {
+        if (items === next) items = previous;
         return false;
       }
     }
 
     function list() {
       modal(`${heading(title)}
-        <div class="setting-sub">${tr('widgets.hint', '用本机服务的图片替换底栏计数或时钟，或叠在角色上；OBS 采集窗口保持不变')}</div>
+        <div class="setting-sub">${tr('widgets.hint', '用本机服务的图片替换底栏计数或时钟，或叠在角色上；模块不显示在 OBS 采集窗口中')}</div>
         ${items.map((w, i) => `<div class="widget-row" data-index="${i}">
           <div><strong>${esc(w.name)}</strong><div class="muted">${anchorText(w.anchor)} · ${esc(w.url)}</div></div>
-          <button class="btn ghost" data-edit>${tr('common.edit', '编辑')}</button>
-          <button class="btn ghost" data-remove>${tr('common.remove', '移除')}</button>
-          <button class="switch ${w.enabled ? 'on' : ''}" role="switch" aria-label="${esc(w.name)}" aria-checked="${w.enabled}"></button>
+          <button class="btn ghost" data-edit>${tr('common.edit', '修改')}</button>
+          <button class="btn danger" data-remove>${tr('common.delete', '删除')}</button>
+          <div class="switch ${w.enabled ? 'on' : ''}"></div>
         </div>`).join('')}
         <div class="modal-actions">
-          <span role="alert"></span>
           <button class="btn ghost" data-close>${tr('common.close', '关闭')}</button>
           <button class="btn" id="widgetAdd">${tr('widgets.add', '添加显示模块')}</button>
         </div>`, host => {
-        const error = host.querySelector('[role=alert]');
         host.querySelector('[data-close]').onclick = closeModal;
         host.querySelector('#widgetAdd').onclick = () => edit(-1);
         host.querySelectorAll('.widget-row').forEach(row => {
@@ -7202,96 +7191,86 @@
           toggle.onclick = async () => {
             const enabled = !items[i].enabled;
             toggle.classList.toggle('on', enabled);
-            toggle.setAttribute('aria-checked', enabled);
-            const next = items.map((w, j) => j === i ? { ...w, enabled } : w);
-            if (!await save(next, error) && toggle.isConnected) {
-              toggle.classList.toggle('on', items[i].enabled);
-              toggle.setAttribute('aria-checked', items[i].enabled);
-            }
+            if (!await save(items.map((w, j) => j === i ? { ...w, enabled } : w))) toggle.classList.toggle('on', items[i].enabled);
           };
           row.querySelector('[data-remove]').onclick = () => {
-            confirmRoomAction(tr('widgets.remove', '移除显示模块？'), items[i].name, tr('common.remove', '移除'),
-              async () => {
-                const removed = await save(items.filter((_, j) => j !== i));
-                if (removed && host.classList.contains('hidden')) list();
-              });
+            confirmRoomAction(tr('widgets.remove', '删除显示模块？'), items[i].name, tr('common.delete', '删除'), async () => {
+              await save(items.filter((_, j) => j !== i));
+              list();
+            });
           };
         });
       }, 'widget-modal');
     }
 
-    function edit(index) {
+    // restore：从取色器返回时，按离开前的预览结果和填写内容重建编辑窗口。
+    function edit(index, restore) {
       const old = items[index];
       modal(`${heading(old ? esc(old.name) : tr('widgets.add', '添加显示模块'))}
-        <label class="sc-field">${tr('widgets.url', '本机模块清单地址')}
+        <div class="sc-field">
+          <div class="setting-title">${tr('widgets.url', '本机模块清单地址')}</div>
           <div class="sc-input-row">
-            <input class="input" id="widgetUrl" autocomplete="off" spellcheck="false" value="${esc(old?.url)}" placeholder="http://127.0.0.1:8765/widget">
+            <input class="input" id="widgetUrl" autocomplete="off" spellcheck="false" value="${esc(restore?.url ?? old?.url)}" placeholder="http://127.0.0.1:8765/widget">
             <button class="btn ghost" id="widgetPreview">${tr('widgets.preview', '预览')}</button>
           </div>
-        </label>
-        <form id="widgetForm">
-          <div id="widgetFields"></div>
-          <div class="modal-actions">
-            <span role="alert"></span>
-            <button class="btn ghost" type="button" data-cancel>${tr('common.cancel', '取消')}</button>
-            <button class="btn" id="widgetSave" disabled>${tr('common.save', '保存')}</button>
-          </div>
-        </form>`, host => {
-        const form = host.querySelector('#widgetForm');
+        </div>
+        <div id="widgetFields"></div>
+        <div class="modal-actions">
+          <button class="btn ghost" data-cancel>${tr('common.cancel', '取消')}</button>
+          <button class="btn" id="widgetSave" disabled>${tr('common.save', '保存')}</button>
+        </div>`, host => {
         const url = host.querySelector('#widgetUrl');
-        const fields = form.querySelector('#widgetFields');
+        const fields = host.querySelector('#widgetFields');
         const preview = host.querySelector('#widgetPreview');
-        const submit = form.querySelector('#widgetSave');
-        const error = form.querySelector('[role=alert]');
+        const submit = host.querySelector('#widgetSave');
         let revision = 0;
-        let readDraft = () => old;
+        let readDraft = null;
         host.querySelector('[data-cancel]').onclick = list;
         url.oninput = () => {
           revision++;
+          readDraft = null;
           fields.replaceChildren();
-          error.textContent = '';
           submit.disabled = true;
         };
         url.onkeydown = e => { if (e.key === 'Enter') preview.click(); };
         preview.onclick = async () => {
-          if (!form.reportValidity()) return;
-          const address = url.value.trim();
-          const draft = fields.childElementCount ? readDraft() : old;
-          const pending = revision;
+          const pending = ++revision;
+          const draft = readDraft ? readDraft() : old;
           preview.disabled = submit.disabled = true;
-          error.textContent = '';
           try {
-            const result = await call('widgets.preview', { url: address, draft });
-            if (form.isConnected && pending === revision) render(result);
-          } catch (e) {
-            if (pending === revision) error.textContent = e.message;
-          } finally {
-            preview.disabled = false;
-            submit.disabled = !fields.childElementCount;
-          }
+            const result = await tryCall('widgets.preview', { url: url.value.trim(), draft });
+            if (preview.isConnected && pending === revision) render(result);
+          } catch { }
+          preview.disabled = false;
+          submit.disabled = !readDraft;
         };
-        form.onsubmit = async e => {
-          e.preventDefault();
-          if (submit.disabled) return;
+        submit.onclick = async () => {
           const next = items.slice();
           next[old ? index : items.length] = readDraft();
-          setSaving(true);
-          if (await save(next, error) && form.isConnected) list();
-          else setSaving(false);
+          submit.disabled = true;
+          if (await save(next)) list();
+          else submit.disabled = false;
         };
 
-        function setSaving(busy) {
-          fields.inert = busy;
-          url.disabled = preview.disabled = submit.disabled = busy;
-        }
-
-        function render({ manifest, config: w, bounds, background, png, error: previewError }) {
-          error.textContent = previewError || '';
+        function render(result) {
+          const { manifest, config: w, bounds, background, png, error } = result;
+          if (error) toast(error, 'err');
           const { compact, detail } = manifest.views;
+          const control = name => fields.querySelector(`[name="${name}"]`);
           const options = (pairs, value) => pairs.map(([id, name]) =>
             `<option value="${esc(id)}" ${id === value ? 'selected' : ''}>${esc(name)}</option>`).join('');
-          const number = (key, label, min, max = '') => `<label>${label}<input class="input" name="${key}" type="number"
-              value="${w[key]}" min="${min}" max="${max}" required></label>`;
+          const number = (name, label, min, max) =>
+            `<label>${label}<input class="input" name="${name}" type="number" min="${min}" max="${max}" value="${w[name]}"></label>`;
+          const setting = (f, i) => {
+            const value = w.values[f.key];
+            if (f.type === 'select') return `<label>${esc(f.label)}<select class="select" name="field${i}">${options(f.options.map(v => [v, v]), value)}</select></label>`;
+            if (f.type === 'boolean') return `<div>${esc(f.label)}<div class="switch ${value === 'true' ? 'on' : ''}" data-field="${i}"></div></div>`;
+            if (f.type === 'range') return `<label>${esc(f.label)}<span><input type="range" name="field${i}" min="${f.min}" max="${f.max}" value="${esc(value)}"><output>${esc(value)}</output></span></label>`;
+            return `<div>${esc(f.label)}<span>
+                <button type="button" class="color-picker-trigger" data-color-for="widgetField${i}" title="${tr('color.title', '选择颜色')}" style="background:${esc(value)}"></button>
+                <input class="input color-hex-input" id="widgetField${i}" maxlength="7" value="${esc(value)}">
+              </span></div>`;
+          };
           fields.innerHTML = `<div class="widget-sample">
               ${png ? `<img src="data:image/png;base64,${png}" alt="" style="background:${background}">` : ''}
               <div><strong>${esc(manifest.name)}</strong><div class="muted">${esc(manifest.description)}</div></div>
@@ -7301,49 +7280,57 @@
                 ${options(['bar', 'overlay'].map(a => [a, anchorText(a)]), w.anchor)}</select></label>
               <label>${tr('widgets.detail', '展开详情')}<select class="select" name="trigger" ${detail ? '' : 'disabled'}>
                 ${options([['off', tr('widgets.off', '关闭')], ['hover', tr('widgets.hover', '悬停')], ['click', tr('widgets.click', '点击')]], detail ? w.trigger : 'off')}</select></label>
-              ${number('refresh', tr('widgets.refresh', '刷新间隔（秒）'), 1)}
-              ${number('opacity', tr('widgets.opacity', '不透明度（%）'), 10, 100)}
+              ${number('refresh', tr('widgets.refresh', '刷新间隔（秒）'), 1, '')}
+              <label>${tr('widgets.opacity', '不透明度')}<span><input type="range" name="opacity" min="10" max="100" value="${w.opacity}"><output>${w.opacity}%</output></span></label>
             </div>
             <div class="widget-grid" data-geometry>
               ${number('x', 'X', 0, bounds.width - 1)}${number('y', 'Y', 0, bounds.height - 1)}
               ${number('width', tr('widgets.width', '宽度'), 1, bounds.width)}${number('height', tr('widgets.height', '高度'), 1, bounds.height)}
             </div>
-            ${manifest.settings.length ? `<div class="widget-grid widget-options">${manifest.settings.map((f, i) => {
-              const value = w.values[f.key];
-              let control;
-              if (f.type === 'select') control = `<select class="select" name="field${i}">${options(f.options.map(v => [v, v]), value)}</select>`;
-              else if (f.type === 'boolean') control = `<input type="checkbox" name="field${i}" ${value === 'true' ? 'checked' : ''}>`;
-              else if (f.type === 'range') control = `<span><input type="range" name="field${i}" min="${f.min}" max="${f.max}" value="${esc(value)}"><output></output></span>`;
-              else control = `<input type="color" name="field${i}" value="${esc(value)}">`;
-              return `<label>${esc(f.label)}${control}</label>`;
-            }).join('')}</div>` : ''}`;
-          const el = form.elements;
+            ${manifest.settings.length ? `<div class="widget-grid widget-options">${manifest.settings.map(setting).join('')}</div>` : ''}`;
           const geometry = fields.querySelector('[data-geometry]');
-          function sync() {
-            geometry.hidden = el.anchor.value === 'bar';
-            if (geometry.hidden && geometry.querySelector(':invalid')) {
-              for (const input of geometry.querySelectorAll('input')) input.value = compact[input.name];
-            }
-            el.x.max = bounds.width - el.width.valueAsNumber;
-            el.y.max = bounds.height - el.height.valueAsNumber;
-            fields.querySelectorAll('input[type=range]').forEach(r => r.nextElementSibling.value = r.value);
-          }
-          form.oninput = () => { revision++; error.textContent = ''; sync(); };
+          const sync = () => {
+            geometry.hidden = control('anchor').value === 'bar';
+            fields.querySelectorAll('input[type=range]').forEach(r =>
+              r.nextElementSibling.value = r.name === 'opacity' ? r.value + '%' : r.value);
+          };
+          fields.oninput = () => { revision++; sync(); };
           sync();
+          fields.querySelectorAll('.switch').forEach(s => s.onclick = () => { revision++; s.classList.toggle('on'); });
+          fields.querySelectorAll('[data-color-for]').forEach(button => {
+            const input = fields.querySelector('#' + button.dataset.colorFor);
+            input.oninput = () => {
+              const color = normalizeHexColor(input.value, '');
+              if (color) button.style.background = color;
+            };
+            // 取色器会替换当前弹窗，关闭后回到编辑窗口并刷新预览。
+            const back = value => {
+              if (value) input.value = value;
+              const state = { url: url.value, result: { ...result, config: readDraft(), error: null } };
+              queueMicrotask(() => edit(index, state));
+            };
+            button.onclick = () => openColorPicker(input.value, back, null, () => back());
+          });
           readDraft = () => {
-            const selected = Object.fromEntries(manifest.settings.map((f, i) => {
-              const input = el['field' + i];
-              return [f.key, f.type === 'boolean' ? String(input.checked) : input.value];
-            }));
+            const int = (name, min, max) => Math.max(min, Math.min(max, Math.round(Number(control(name).value) || 0)));
+            const width = int('width', 1, bounds.width), height = int('height', 1, bounds.height);
             return {
-              url: w.url, name: manifest.name, enabled: w.enabled, anchor: el.anchor.value, trigger: el.trigger.value,
-              refresh: el.refresh.valueAsNumber, opacity: el.opacity.valueAsNumber, values: selected,
-              x: el.x.valueAsNumber, y: el.y.valueAsNumber, width: el.width.valueAsNumber, height: el.height.valueAsNumber
+              url: w.url, name: manifest.name, enabled: w.enabled, anchor: control('anchor').value, trigger: control('trigger').value,
+              refresh: int('refresh', 1, Infinity), opacity: Number(control('opacity').value),
+              x: int('x', 0, bounds.width - width), y: int('y', 0, bounds.height - height), width, height,
+              values: Object.fromEntries(manifest.settings.map((f, i) => [f.key,
+                f.type === 'boolean' ? String(fields.querySelector(`[data-field="${i}"]`).classList.contains('on'))
+                  : f.type === 'color' ? normalizeHexColor(fields.querySelector('#widgetField' + i).value, w.values[f.key])
+                    : control('field' + i).value]))
             };
           };
+          submit.disabled = false;
         }
 
-        if (old) preview.click();
+        if (restore) {
+          render(restore.result);
+          preview.click();
+        } else if (old) preview.click();
         else url.focus();
       }, 'widget-modal');
     }
@@ -8348,7 +8335,7 @@
           </div>
           <div class="setting-item">
             <div><div class="setting-title">${tr('settings.window.barClock.title', '底栏显示时间')}</div><div class="setting-sub">${isGuest()
-              ? tr('settings.window.barClock.guestSub', '未使用底栏模块时，游客模式显示时间，登录后按已保存的设置显示')
+              ? tr('settings.window.barClock.guestSub', '游客模式固定显示时间；登录后恢复为你保存的设置')
               : tr('settings.window.barClock.sub', '把底栏的点击数字换成时间')}</div></div>
             <div class="switch ${isGuest() ? 'on locked' : (s.barShowClock ? 'on' : '')}" ${isGuest() ? '' : 'data-switch="barShowClock"'}></div>
           </div>

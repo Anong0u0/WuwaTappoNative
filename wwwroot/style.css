@@ -96,7 +96,7 @@ body.theme-has-bg .pe-grid {
 
 .color-hex-input { width: 96px; height: 34px; padding: 0 8px; font-family: Consolas, monospace; text-transform: uppercase; }
 .theme-advanced-field .color-hex-input { width: 78px; height: 27px; padding: 0 6px; font-size: 11px; }
-.theme-advanced-field input[type="color"], .widget-options input[type="color"] { width: 100%; max-width: 54px; height: 27px; padding: 1px; border: 1px solid var(--border); border-radius: 7px; background: var(--cream); }
+.theme-advanced-field input[type="color"] { width: 100%; max-width: 54px; height: 27px; padding: 1px; border: 1px solid var(--border); border-radius: 7px; background: var(--cream); }
 .theme-subsection { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--theme-line-soft); }
 .theme-subsection-title { font-size: 15px; font-weight: 800; color: var(--ink-strong); margin: 0 0 10px; display: flex; align-items: center; gap: 8px; }
 .theme-subsection-title::before { content: ""; width: 4px; height: 16px; border-radius: 999px; background: var(--theme-accent); }
@@ -622,21 +622,18 @@ body.panel-maximized #maxBtn .icon-restore { display: block; }
 .modal.widget-modal { width: 560px; display: flex; flex-direction: column; gap: 12px; }
 .widget-modal .setting-sub, .widget-modal .muted { font-size: 13px; line-height: 1.55; color: var(--ink-dim); }
 .widget-modal .about-title, .widget-modal strong, .widget-modal .muted { overflow-wrap: anywhere; }
-.widget-modal [role=alert] { flex: 1; align-self: center; color: var(--danger); font-size: 13px; overflow-wrap: anywhere; }
-#widgetForm .modal-actions { margin-top: 12px; }
-.widget-row, .widget-sample { display: flex; align-items: center; gap: 10px; }
-.widget-row, .widget-sample { padding: 12px; border-radius: 12px; background: var(--cream-4); }
-.widget-row > div, .widget-sample > div { flex: 1; min-width: 0; }
+.widget-row, .widget-sample { display: flex; align-items: center; gap: 10px; padding: 12px; border-radius: 12px; background: var(--cream-4); }
+.widget-row > div:first-child, .widget-sample > div { flex: 1; min-width: 0; }
 .widget-row .btn { padding: 0 10px; height: 32px; font-size: 13px; }
 .widget-sample img { max-width: 50%; max-height: 112px; border-radius: 8px; object-fit: contain; }
 .widget-grid:not([hidden]) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
-.widget-grid .input, .widget-grid .select { min-width: 0; height: 34px; }
-.widget-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 700; overflow-wrap: anywhere; }
+.widget-grid > * { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; font-size: 13px; font-weight: 700; overflow-wrap: anywhere; }
+.widget-grid .input, .widget-grid .select, .widget-grid span { align-self: stretch; min-width: 0; }
+.widget-grid .input, .widget-grid .select { height: 34px; }
+.widget-grid span { display: flex; align-items: center; gap: 8px; }
+.widget-grid .switch { flex: none; }
+.widget-grid input[type=range] { min-width: 0; flex: 1; }
 .widget-options { padding-top: 10px; border-top: 1px solid var(--theme-line-soft); }
-.widget-options input { accent-color: var(--theme-accent-strong); align-self: flex-start; }
-.widget-options input[type=checkbox] { width: 20px; height: 20px; }
-.widget-options span { display: flex; align-items: center; gap: 8px; }
-.widget-options input[type=range] { min-width: 0; flex: 1; }
 .modal.serverchan-modal { width: 620px; overflow: hidden; padding: 0; }
 .about.serverchan-dialog { max-height: calc(100vh - 32px); overflow: hidden; padding: 22px; gap: 12px; }
 .serverchan-title-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }

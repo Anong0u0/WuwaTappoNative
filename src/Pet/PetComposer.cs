@@ -640,19 +640,6 @@ public static class PetComposer
 
     static float StripRadius(float scale) => CounterH * scale / 2;
 
-    internal static bool HitCounter(Point point, float scale)
-    {
-        var counter = CounterBounds(scale);
-        if (!counter.Contains(point)) return false;
-        float radius = StripRadius(scale);
-        if (point.X >= counter.Left + radius) return true;
-        // 仅左端有圆角。路径按绘制时 PixelOffsetMode.HighQuality 的半像素偏移对齐。
-        RectangleF bar = StripBounds(counter, scale);
-        bar.Offset(-0.5f, -0.5f);
-        using var clip = Rounded(bar, radius);
-        return clip.IsVisible(point);
-    }
-
     static int StripBlur(float scale) => Math.Max(2, (int)Math.Round(4 * scale));
 
     // 桌宠和采集窗口的尺寸通常不同，各自保留阴影，避免时钟跳秒时交替重建。
@@ -703,7 +690,20 @@ public static class PetComposer
         using (var brush = info.BarImage == null ? new SolidBrush(barColor) : WidgetBrush(info.BarImage, counter, bar, barColor))
             g.FillPath(brush, path);
 
-        if (info.BarImage == null) DrawCounter(g, s, info, counter, bar);
+        using (var font = new Font("Microsoft YaHei UI", 18f * s, FontStyle.Bold, GraphicsUnit.Pixel))
+        using (var brush = new SolidBrush(info.ShowLoggedOut
+            ? (info.LoggedOutColor.IsEmpty ? Color.FromArgb(179, 74, 63) : info.LoggedOutColor)
+            : (info.BarTextColor.IsEmpty ? InkStrong : info.BarTextColor)))
+        using (var fmt = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center })
+        {
+            // 计数/时间的字形光学中心比行盒略高，整体微调 1px 与底栏中心对齐。
+            var textRect = new RectangleF(counter.X + 11 * s, bar.Y + 1 * s, counter.Width - 11 * s, bar.Height);
+            // 登录态异常优先显示“未登录”；否则按开关显示本地时间或点击数字。
+            string text = info.ShowLoggedOut
+                ? Localization.T("pet.notLoggedIn", "未登录")
+                : info.ShowClock ? (info.ClockText ?? "") : FormatClicks(info.Clicks);
+            if (info.BarImage == null) DrawClickCount(g, text, font, brush.Color, textRect, fmt);
+        }
 
         // 键盘图标：描边粗细、可见高度和中心线与右侧菜单图标保持一致。
         var kb = Scaled(KeyboardRect, s);
@@ -739,24 +739,6 @@ public static class PetComposer
     }
 
     static string FormatClicks(long n) => n.ToString();
-
-    static void DrawCounter(Graphics g, float s, Info info, Rectangle counter, Rectangle bar)
-    {
-        using (var font = new Font("Microsoft YaHei UI", 18f * s, FontStyle.Bold, GraphicsUnit.Pixel))
-        using (var brush = new SolidBrush(info.ShowLoggedOut
-            ? (info.LoggedOutColor.IsEmpty ? Color.FromArgb(179, 74, 63) : info.LoggedOutColor)
-            : (info.BarTextColor.IsEmpty ? InkStrong : info.BarTextColor)))
-        using (var fmt = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center })
-        {
-            // 计数/时间的字形光学中心比行盒略高，整体微调 1px 与底栏中心对齐。
-            var textRect = new RectangleF(counter.X + 11 * s, bar.Y + 1 * s, counter.Width - 11 * s, bar.Height);
-            // 登录态异常优先显示“未登录”；否则按开关显示本地时间或点击数字。
-            string text = info.ShowLoggedOut
-                ? Localization.T("pet.notLoggedIn", "未登录")
-                : info.ShowClock ? (info.ClockText ?? "") : FormatClicks(info.Clicks);
-            DrawClickCount(g, text, font, brush.Color, textRect, fmt);
-        }
-    }
 
     /// <summary>
     /// 点击数字用矢量文字路径填充，而不是 DrawString 的 ClearType 子像素渲染。

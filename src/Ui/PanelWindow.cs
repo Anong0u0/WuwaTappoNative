@@ -940,7 +940,7 @@ public sealed class PanelWindow : Form
             }
             case "widgets.save":
             {
-                _app.Pet.SetWidgets(WidgetConfig.Parse(data["items"]));
+                _app.Pet.SetWidgets(WidgetClient.Parse(data["items"]));
                 return true;
             }
             case "win.drag":

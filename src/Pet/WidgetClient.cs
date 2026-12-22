@@ -1,5 +1,5 @@
-using System.Buffers.Binary;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Net;
 using System.Net.Http;
@@ -10,60 +10,9 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
-using WuwatappoNative.Pet;
+using WuwatappoNative.Core;
 
-namespace WuwatappoNative.Core;
-
-internal sealed record WidgetConfig
-{
-    public string Url { get; init; }
-    public string Name { get; init; }
-    public bool Enabled { get; init; } = true;
-    public string Anchor { get; init; } = "bar";
-    public int X { get; init; }
-    public int Y { get; init; }
-    public int Width { get; init; } = PetComposer.CounterW;
-    public int Height { get; init; } = PetComposer.CounterH;
-    public int Opacity { get; init; } = 100;
-    public int Refresh { get; init; } = 30;
-    public string Trigger { get; init; } = "hover";
-    public Dictionary<string, string> Values { get; init; } = new();
-
-    internal static bool Fits(int x, int y, int width, int height) =>
-        width is > 0 and <= PetComposer.WindowW && height is > 0 and <= PetComposer.InfoY
-        && x >= 0 && x <= PetComposer.WindowW - width && y >= 0 && y <= PetComposer.InfoY - height;
-
-    internal bool Valid => WidgetClient.Local(Url) != null && !string.IsNullOrWhiteSpace(Name)
-        && Anchor is "bar" or "overlay" && Trigger is "hover" or "click" or "off"
-        && Fits(X, Y, Width, Height) && Refresh >= 1 && Opacity is >= 10 and <= 100 && Values != null;
-
-    internal bool Matches(WidgetConfig other) => ReferenceEquals(this, other)
-        || this == (other with { Values = Values }) && Values.Count == other.Values.Count
-            && Values.All(p => other.Values.TryGetValue(p.Key, out var value) && value == p.Value);
-
-    internal Rectangle Bounds(float scale)
-    {
-        if (Anchor == "bar") return PetComposer.CounterBounds(scale);
-        int width = Math.Max(1, (int)Math.Round(Width * scale));
-        int height = Math.Max(1, (int)Math.Round(Height * scale));
-        int x = Math.Min((int)Math.Round(X * scale), (int)Math.Round(PetComposer.WindowW * scale) - width);
-        int y = Math.Min((int)Math.Round(Y * scale), (int)Math.Round(PetComposer.InfoY * scale) - height);
-        return new Rectangle(x, y, width, height);
-    }
-
-    // 底栏模块的详情图对齐整条底栏，不只是左侧的计数区。
-    internal Rectangle DetailAnchor(float scale) =>
-        Anchor == "bar" ? PetComposer.StripBounds(Bounds(scale), scale) : Bounds(scale);
-
-    internal static WidgetConfig[] Parse(JsonNode items)
-    {
-        var list = items?.Deserialize<WidgetConfig[]>(WidgetClient.Json);
-        if (list == null || list.Any(w => w?.Valid != true)
-            || list.Count(w => w.Enabled && w.Anchor == "bar") > 1)
-            throw new InvalidDataException(Localization.T("widgets.config", "显示模块配置无效，底栏只能启用一个模块"));
-        return list;
-    }
-}
+namespace WuwatappoNative.Pet;
 
 internal sealed record WidgetView(string Src, string Anchor, int? X, int? Y, string Trigger,
     int Width = PetComposer.CounterW, int Height = PetComposer.CounterH);
@@ -111,7 +60,7 @@ internal sealed class WidgetImage(Bitmap bitmap, EntityTagHeaderValue tag, byte[
 
 internal sealed class WidgetClient : IDisposable
 {
-    const int MaxImageSide = 2048;
+    const int MaxImageSide = 2048; // 解码后单张不超过 16 MB
     const int HeadTop = 160; // 叠图未指定位置时放在头顶，多数角色的头顶在此线以下
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -128,12 +77,29 @@ internal sealed class WidgetClient : IDisposable
         })
         {
             Timeout = TimeSpan.FromSeconds(10),
-            MaxResponseContentBufferSize = MaxImageSide * MaxImageSide * 4 // 同尺寸图片未压缩的大小
+            MaxResponseContentBufferSize = ThemeBackgroundStore.MaxSourceBytes
         };
     }
 
     internal static Uri Local(string url) =>
         Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme == "http" && u.IsLoopback ? u : null;
+
+    static bool Fits(int x, int y, int width, int height) =>
+        width is > 0 and <= PetComposer.WindowW && height is > 0 and <= PetComposer.InfoY
+        && x >= 0 && x <= PetComposer.WindowW - width && y >= 0 && y <= PetComposer.InfoY - height;
+
+    internal static bool Valid(WidgetConfig c) => Local(c.Url) != null && !string.IsNullOrWhiteSpace(c.Name)
+        && c.Anchor is "bar" or "overlay" && c.Trigger is "hover" or "click" or "off"
+        && Fits(c.X, c.Y, c.Width, c.Height) && c.Refresh >= 1 && c.Opacity is >= 10 and <= 100 && c.Values != null;
+
+    internal static WidgetConfig[] Parse(JsonNode items)
+    {
+        var list = items?.Deserialize<WidgetConfig[]>(Json);
+        if (list == null || list.Any(w => w == null || !Valid(w))
+            || list.Count(w => w.Enabled && w.Anchor == "bar") > 1)
+            throw new InvalidDataException(Localization.T("widgets.config", "显示模块配置无效，底栏只能启用一个模块"));
+        return list;
+    }
 
     internal static bool IsSourceError(Exception e) => e is HttpRequestException or IOException or InvalidDataException
         or JsonException or OperationCanceledException or ArgumentException or OutOfMemoryException
@@ -160,7 +126,7 @@ internal sealed class WidgetClient : IDisposable
 
     internal async Task<WidgetManifest> ManifestAsync(string url, CancellationToken ct)
     {
-        var origin = Local(url) ?? throw new InvalidDataException(Localization.T("widgets.address", "请输入 http://127.0.0.1 或 http://localhost 本机地址"));
+        var origin = Local(url) ?? throw new InvalidDataException(Localization.T("widgets.address", "请输入 http://127.0.0.1 开头的本机地址"));
         using var response = await GetAsync(origin, null, ct).ConfigureAwait(false);
         using var json = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
         WidgetManifest m;
@@ -175,7 +141,7 @@ internal sealed class WidgetClient : IDisposable
         };
         if (m?.Version != 1 || string.IsNullOrWhiteSpace(m.Name) || c == null
             || m.Refresh < 1 || c.Anchor is not ("bar" or "overlay")
-            || !WidgetConfig.Fits(c.X.Value, c.Y.Value, c.Width, c.Height)
+            || !Fits(c.X.Value, c.Y.Value, c.Width, c.Height)
             || d != null && (d.Width < 1 || d.Height < 1 || d.Trigger is not ("hover" or "click")))
             throw new InvalidDataException(Localization.T("widgets.manifest", "显示模块清单无效"));
         Source(origin, c);
@@ -191,11 +157,13 @@ internal sealed class WidgetClient : IDisposable
     static string PreviewError(Exception ex) => ex switch
     {
         InvalidDataException or HttpRequestException { StatusCode: not null } => ex.Message,
-        HttpRequestException { HttpRequestError: not HttpRequestError.ConfigurationLimitExceeded }
-            or IOException or OperationCanceledException =>
+        OperationCanceledException => Localization.T("widgets.timeout", "显示模块 10 秒内没有响应"),
+        HttpRequestException { HttpRequestError: not HttpRequestError.ConfigurationLimitExceeded } or IOException =>
             Localization.T("widgets.unavailable", "无法连接显示模块，请检查本机服务和地址"),
-        _ => Localization.T("widgets.png", "请提供不超过 2048 × 2048 的 PNG 图片")
+        _ => PngError
     };
+
+    static string PngError => Localization.T("widgets.png", "请提供不超过 2048 × 2048、20 MB 的 PNG 图片");
 
     internal async Task<object> PreviewAsync(string url, WidgetConfig draft, WidgetTheme theme)
     {
@@ -203,7 +171,7 @@ internal sealed class WidgetClient : IDisposable
         try { manifest = await ManifestAsync(url, CancellationToken.None).ConfigureAwait(false); }
         catch (Exception ex) when (IsSourceError(ex)) { throw new InvalidDataException(PreviewError(ex), ex); }
         var view = manifest.Views.Compact;
-        var config = draft is { Valid: true } && draft.Url == url ? draft : new WidgetConfig
+        var config = draft != null && Valid(draft) && draft.Url == url ? draft : new WidgetConfig
         {
             Url = url, Name = manifest.Name, Enabled = draft?.Enabled ?? true, Anchor = view.Anchor,
             X = view.X.Value, Y = view.Y.Value, Width = view.Width, Height = view.Height,
@@ -267,24 +235,22 @@ internal sealed class WidgetClient : IDisposable
         return new WidgetImage(bitmap, response.Headers.ETag, hash);
     }
 
-    // 先检查 PNG 像素尺寸，再交给 GDI+。
+    // 只读文件头检查尺寸，像素在绘制时才解码。
     static Bitmap Decode(Stream png, Size size, int opacity)
     {
-        Span<byte> head = stackalloc byte[24];
         png.Position = 0;
-        if (png.ReadAtLeast(head, 24, false) < 24 || BinaryPrimitives.ReadUInt64BigEndian(head) != 0x89504E470D0A1A0A
-            || !head.Slice(12, 4).SequenceEqual("IHDR"u8)
-            || BinaryPrimitives.ReadUInt32BigEndian(head[16..]) is 0 or > MaxImageSide
-            || BinaryPrimitives.ReadUInt32BigEndian(head[20..]) is 0 or > MaxImageSide)
-            throw new InvalidDataException(Localization.T("widgets.png", "请提供不超过 2048 × 2048 的 PNG 图片"));
-        png.Position = 0;
-        using var image = Image.FromStream(png, false, true);
+        using var image = Image.FromStream(png, useEmbeddedColorManagement: false, validateImageData: false);
+        if (!image.RawFormat.Equals(ImageFormat.Png) || image.Width > MaxImageSide || image.Height > MaxImageSide)
+            throw new InvalidDataException(PngError);
         var result = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppPArgb);
         try
         {
             using var g = Graphics.FromImage(result);
-            using var attr = opacity == 100 ? null : new ImageAttributes();
-            attr?.SetColorMatrix(new ColorMatrix { Matrix33 = opacity / 100f });
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            using var attr = new ImageAttributes();
+            attr.SetWrapMode(WrapMode.TileFlipXY); // 缩放时边缘不混入透明像素
+            if (opacity < 100) attr.SetColorMatrix(new ColorMatrix { Matrix33 = opacity / 100f });
             g.DrawImage(image, new Rectangle(Point.Empty, size), 0, 0, image.Width, image.Height, GraphicsUnit.Pixel, attr);
             return result;
         }
