@@ -381,6 +381,21 @@ public static class PetComposer
         else g.DrawImage(image, bounds, 0, 0, image.Width, image.Height, GraphicsUnit.Pixel);
     }
 
+    // 先把模块图片铺在底色上，再一次填充整条底栏，圆角与原生底栏同样平滑。
+    static Brush WidgetBrush(Bitmap image, Rectangle counter, Rectangle bar, Color barColor)
+    {
+        using var fill = new Bitmap(bar.Width, bar.Height, PixelFormat.Format32bppPArgb);
+        using (var g = Graphics.FromImage(fill))
+        {
+            g.Clear(barColor);
+            counter.Offset(-bar.X, -bar.Y);
+            DrawWidget(g, image, counter);
+        }
+        var brush = new TextureBrush(fill, WrapMode.Clamp);
+        brush.TranslateTransform(bar.X, bar.Y);
+        return brush;
+    }
+
     static void MirrorCharacter(Graphics g, Rectangle cat)
     {
         float cx = cat.X + cat.Width / 2f;
@@ -619,7 +634,7 @@ public static class PetComposer
         return counter;
     }
 
-    static Rectangle StripBounds(Rectangle counter, float scale) =>
+    internal static Rectangle StripBounds(Rectangle counter, float scale) =>
         Rectangle.FromLTRB(counter.Left, counter.Top,
             (int)Math.Round(ToolbarX * scale) + (int)Math.Round(ToolbarW * scale), counter.Bottom);
 
@@ -685,17 +700,8 @@ public static class PetComposer
         }
         else shadow.Draw(g, s, bar, barColor);
         using (var path = Rounded(bar, StripRadius(s)))
-        using (var brush = new SolidBrush(barColor))
-        {
+        using (var brush = info.BarImage == null ? new SolidBrush(barColor) : WidgetBrush(info.BarImage, counter, bar, barColor))
             g.FillPath(brush, path);
-            if (info.BarImage != null)
-            {
-                var state = g.Save();
-                g.SetClip(path, CombineMode.Intersect);
-                DrawWidget(g, info.BarImage, counter);
-                g.Restore(state);
-            }
-        }
 
         if (info.BarImage == null) DrawCounter(g, s, info, counter, bar);
 

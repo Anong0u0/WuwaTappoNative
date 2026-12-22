@@ -29,7 +29,7 @@ internal sealed class WidgetLayer : IDisposable
         }
     }
 
-    readonly Form _owner;
+    readonly PetWindow _owner;
     readonly Action _changed;
     WidgetConfig[] _configs;
     WidgetTheme _theme;
@@ -39,15 +39,15 @@ internal sealed class WidgetLayer : IDisposable
     Slot _active, _hovered;
     string _trigger;
     CancellationTokenSource _detail;
+    Size _detailSize;
     WidgetPopup _popup;
     internal Bitmap Bar { get; private set; }
     internal PetComposer.Overlay[] Overlays { get; private set; }
 
-    internal WidgetLayer(Form owner, Action changed)
+    internal WidgetLayer(PetWindow owner, Action changed)
     {
         _owner = owner;
         _changed = changed;
-        _owner.LocationChanged += MovePopup;
     }
 
     internal void Sync(WidgetConfig[] configs, WidgetTheme theme, bool showBar, bool clickThrough)
@@ -81,7 +81,11 @@ internal sealed class WidgetLayer : IDisposable
             _configs = configs;
             _showBar = showBar;
         }
-        else if (!recolor && scale == _scale) return;
+        else if (!recolor && scale == _scale)
+        {
+            _popup?.Place();
+            return;
+        }
 
         _theme = theme;
         _scale = scale;
@@ -97,9 +101,9 @@ internal sealed class WidgetLayer : IDisposable
         }
         if (_active != null)
         {
-            if (recolor || _popup != null && _popup.Size != WidgetPopup.Fit(_active.Manifest.Views.Detail, _owner))
-                OpenDetail(_active, _trigger);
-            else _popup?.Place(_active.Bounds);
+            if (recolor) OpenDetail(_active, _trigger);
+            else if (_detailSize != WidgetPopup.Fit(_active.Manifest.Views.Detail, _owner)) LoadDetail(resize: true);
+            else _popup?.Place();
         }
         RefreshFrames();
     }
@@ -138,8 +142,8 @@ internal sealed class WidgetLayer : IDisposable
                         current = next;
                         if (detail)
                         {
-                            _popup ??= new WidgetPopup(_owner);
-                            _popup.Display(next.Bitmap, slot.Bounds);
+                            _popup ??= new WidgetPopup(_owner, cfg);
+                            _popup.Display(next.Bitmap);
                         }
                         else
                         {
@@ -263,13 +267,16 @@ internal sealed class WidgetLayer : IDisposable
         CloseDetail();
         _active = slot;
         _trigger = trigger ?? slot.Config.Trigger;
-        _detail = new CancellationTokenSource();
-        _ = WatchAsync(slot, _detail.Token, detail: true);
+        LoadDetail();
     }
 
-    void MovePopup(object sender, EventArgs e)
+    void LoadDetail(bool resize = false)
     {
-        if (_active != null) _popup?.Place(_active.Bounds);
+        _detail?.Cancel();
+        _detail?.Dispose();
+        _detail = new CancellationTokenSource();
+        _detailSize = WidgetPopup.Fit(_active.Manifest.Views.Detail, _owner);
+        _ = WatchAsync(_active, _detail.Token, detail: true, resize: resize);
     }
 
     internal void CloseDetail()
@@ -285,7 +292,6 @@ internal sealed class WidgetLayer : IDisposable
 
     public void Dispose()
     {
-        _owner.LocationChanged -= MovePopup;
         CloseDetail();
         foreach (var slot in _slots) slot.Dispose();
     }
@@ -294,9 +300,15 @@ internal sealed class WidgetLayer : IDisposable
 // 独立的只读详情使用 owned window，随主角移动，不激活也不拦截桌面点击。
 internal sealed class WidgetPopup : Form
 {
-    internal WidgetPopup(Form owner)
+    readonly PetWindow _pet;
+    readonly WidgetConfig _config;
+
+    internal WidgetPopup(PetWindow pet, WidgetConfig config)
     {
-        Owner = owner;
+        _pet = pet;
+        _config = config;
+        _pet.GeometryChanged += Place;
+        Owner = pet;
         ShowInTaskbar = false;
         FormBorderStyle = FormBorderStyle.None;
         AutoScaleMode = AutoScaleMode.None;
@@ -316,29 +328,45 @@ internal sealed class WidgetPopup : Form
         }
     }
 
-    internal static Size Fit(WidgetView view, Form owner)
+    // 与键盘窗口一样随主角缩放。
+    internal static Size Fit(WidgetView view, PetWindow pet)
     {
-        var area = Screen.FromControl(owner).WorkingArea;
-        float scale = Math.Min(owner.DeviceDpi / 96f, Math.Min(area.Width / (float)view.Width, area.Height / (float)view.Height));
+        var area = Screen.FromControl(pet).WorkingArea;
+        float scale = Math.Min(pet.Width / (float)PetComposer.WindowW, Math.Min(area.Width / (float)view.Width, area.Height / (float)view.Height));
         return new Size(Math.Max(1, (int)Math.Round(view.Width * scale)), Math.Max(1, (int)Math.Round(view.Height * scale)));
     }
 
-    internal static Point Position(Rectangle area, Rectangle anchor, Size size)
+    // 与所属模块居中对齐，放在桌宠上方或下方较近的一侧；放不下时换到空间较大的一侧。
+    internal static Point Position(Rectangle area, Rectangle anchor, Rectangle occupied, Size size, int gap)
     {
+        occupied = Rectangle.Union(occupied, anchor);
+        int above = occupied.Top - area.Top, below = area.Bottom - occupied.Bottom;
+        bool down = occupied.Bottom - anchor.Bottom <= anchor.Top - occupied.Top;
+        if ((down ? below : above) < size.Height + gap) down = below >= above;
         int x = anchor.Left + (anchor.Width - size.Width) / 2;
-        int y = anchor.Bottom + 4;
-        if (y + size.Height > area.Bottom) y = anchor.Top - 4 - size.Height;
+        int y = down ? occupied.Bottom + gap : occupied.Top - gap - size.Height;
         return new Point(Math.Clamp(x, area.Left, Math.Max(area.Left, area.Right - size.Width)),
             Math.Clamp(y, area.Top, Math.Max(area.Top, area.Bottom - size.Height)));
     }
 
-    internal void Place(Rectangle bounds) =>
-        Location = Position(Screen.FromControl(Owner).WorkingArea, Owner.RectangleToScreen(bounds), Size);
+    internal void Place()
+    {
+        float scale = _pet.Width / (float)PetComposer.WindowW;
+        var anchor = _config.DetailAnchor(scale);
+        anchor.Offset(_pet.Location);
+        Location = Position(Screen.FromControl(_pet).WorkingArea, anchor, _pet.OccupiedBounds(), Size, (int)(4 * scale));
+    }
 
-    internal void Display(Bitmap image, Rectangle bounds)
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _pet.GeometryChanged -= Place;
+        base.Dispose(disposing);
+    }
+
+    internal void Display(Bitmap image)
     {
         Size = image.Size;
-        Place(bounds);
+        Place();
         Layered.Apply(this, image);
         if (!Visible) Show();
     }

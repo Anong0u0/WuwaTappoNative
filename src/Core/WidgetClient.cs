@@ -51,6 +51,10 @@ internal sealed record WidgetConfig
         return new Rectangle(x, y, width, height);
     }
 
+    // 底栏模块的详情图对齐整条底栏，不只是左侧的计数区。
+    internal Rectangle DetailAnchor(float scale) =>
+        Anchor == "bar" ? PetComposer.StripBounds(Bounds(scale), scale) : Bounds(scale);
+
     internal static WidgetConfig[] Parse(JsonNode items)
     {
         var list = items?.Deserialize<WidgetConfig[]>(WidgetClient.Json);
@@ -61,7 +65,7 @@ internal sealed record WidgetConfig
     }
 }
 
-internal sealed record WidgetView(string Src, string Anchor, int X, int Y, string Trigger,
+internal sealed record WidgetView(string Src, string Anchor, int? X, int? Y, string Trigger,
     int Width = PetComposer.CounterW, int Height = PetComposer.CounterH);
 internal sealed record WidgetViews(WidgetView Compact, WidgetView Detail);
 internal sealed record WidgetManifest(int Version, string Name, string Description, int Refresh,
@@ -108,6 +112,7 @@ internal sealed class WidgetImage(Bitmap bitmap, EntityTagHeaderValue tag, byte[
 internal sealed class WidgetClient : IDisposable
 {
     const int MaxImageSide = 2048;
+    const int HeadTop = 160; // 叠图未指定位置时放在头顶，多数角色的头顶在此线以下
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         NumberHandling = JsonNumberHandling.Strict
@@ -163,9 +168,14 @@ internal sealed class WidgetClient : IDisposable
         catch (JsonException ex) { throw new InvalidDataException(Localization.T("widgets.manifest", "显示模块清单无效"), ex); }
         var c = m?.Views?.Compact;
         var d = m?.Views?.Detail;
+        if (c != null) c = c with
+        {
+            X = c.X ?? Math.Max(0, KeyboardWindow.AlignedLeftForPet(0, PetComposer.WindowW, c.Width)),
+            Y = c.Y ?? Math.Max(0, HeadTop - c.Height)
+        };
         if (m?.Version != 1 || string.IsNullOrWhiteSpace(m.Name) || c == null
             || m.Refresh < 1 || c.Anchor is not ("bar" or "overlay")
-            || !WidgetConfig.Fits(c.X, c.Y, c.Width, c.Height)
+            || !WidgetConfig.Fits(c.X.Value, c.Y.Value, c.Width, c.Height)
             || d != null && (d.Width < 1 || d.Height < 1 || d.Trigger is not ("hover" or "click")))
             throw new InvalidDataException(Localization.T("widgets.manifest", "显示模块清单无效"));
         Source(origin, c);
@@ -175,7 +185,7 @@ internal sealed class WidgetClient : IDisposable
         if (fields.Any(f => f == null || !Regex.IsMatch(f.Key ?? "", @"^[a-zA-Z][a-zA-Z0-9_]*\z")
             || !keys.Add(f.Key) || string.IsNullOrWhiteSpace(f.Label) || !f.Valid))
             throw new InvalidDataException(Localization.T("widgets.fields", "模块设置声明无效"));
-        return m with { Settings = fields };
+        return m with { Views = m.Views with { Compact = c }, Settings = fields };
     }
 
     static string PreviewError(Exception ex) => ex switch
@@ -196,7 +206,7 @@ internal sealed class WidgetClient : IDisposable
         var config = draft is { Valid: true } && draft.Url == url ? draft : new WidgetConfig
         {
             Url = url, Name = manifest.Name, Enabled = draft?.Enabled ?? true, Anchor = view.Anchor,
-            X = view.X, Y = view.Y, Width = view.Width, Height = view.Height,
+            X = view.X.Value, Y = view.Y.Value, Width = view.Width, Height = view.Height,
             Refresh = manifest.Refresh, Trigger = manifest.Views.Detail?.Trigger ?? "off"
         };
         config = config with { Values = manifest.Settings.ToDictionary(f => f.Key, f => f.Resolve(config)) };
@@ -216,6 +226,7 @@ internal sealed class WidgetClient : IDisposable
             manifest = JsonSerializer.SerializeToNode(manifest, Json),
             config = JsonSerializer.SerializeToNode(config, Json),
             bounds = new { width = PetComposer.WindowW, height = PetComposer.InfoY },
+            background = ColorTranslator.ToHtml(Color.FromArgb(theme.Background.ToArgb())),
             png,
             error
         };

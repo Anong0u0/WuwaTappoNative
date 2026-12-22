@@ -7285,7 +7285,7 @@
           url.disabled = preview.disabled = submit.disabled = busy;
         }
 
-        function render({ manifest, config: w, bounds, png, error: previewError }) {
+        function render({ manifest, config: w, bounds, background, png, error: previewError }) {
           error.textContent = previewError || '';
           const { compact, detail } = manifest.views;
           const options = (pairs, value) => pairs.map(([id, name]) =>
@@ -7293,7 +7293,7 @@
           const number = (key, label, min, max = '') => `<label>${label}<input class="input" name="${key}" type="number"
               value="${w[key]}" min="${min}" max="${max}" required></label>`;
           fields.innerHTML = `<div class="widget-sample">
-              ${png ? `<img src="data:image/png;base64,${png}" alt="">` : ''}
+              ${png ? `<img src="data:image/png;base64,${png}" alt="" style="background:${background}">` : ''}
               <div><strong>${esc(manifest.name)}</strong><div class="muted">${esc(manifest.description)}</div></div>
             </div>
             <div class="widget-grid">

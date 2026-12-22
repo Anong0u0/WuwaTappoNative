@@ -65,7 +65,9 @@ internal static partial class Program
         using var translucent = client.ImageAsync(uri, size, 50, null, default).GetAwaiter().GetResult();
         Assert(translucent.Bitmap.GetPixel(50, 12).A is 127 or 128, "Custom opacity must affect the decoded image.");
         var draft = cfg with { Anchor = "overlay", Width = 100, Height = 28 };
-        var preview = JsonSerializer.SerializeToNode(client.PreviewAsync(url, draft, default).GetAwaiter().GetResult());
+        var preview = JsonSerializer.SerializeToNode(client.PreviewAsync(url, draft,
+            new WidgetTheme(Color.FromArgb(32, 33, 36), Color.White, Color.Blue)).GetAwaiter().GetResult());
+        Assert(preview["background"].GetValue<string>() == "#202124", "Preview must show the image on the bar color it was drawn for.");
         Assert(preview["manifest"]["settings"][0]["type"].GetValue<string>() == "color" &&
             handler.Query.Contains("width=100&height=28") &&
             handler.Query.Contains("setting.color=%23445566") && preview["png"].GetValue<string>().Length > 0,
@@ -79,7 +81,7 @@ internal static partial class Program
         var moved = JsonSerializer.SerializeToNode(client.PreviewAsync(url,
             draft with { Url = "http://127.0.0.1:8766/widget", Enabled = false }, default).GetAwaiter().GetResult());
         Assert(moved["config"].Deserialize<WidgetConfig>(WidgetClient.Json) is
-            { Valid: true, Url: url, Name: "Test", Enabled: false, Anchor: "bar", Width: 136, Refresh: 30, Trigger: "off" },
+            { Valid: true, Url: url, Name: "Test", Enabled: false, Anchor: "bar", X: 57, Y: 128, Width: 136, Refresh: 30, Trigger: "off" },
             "A new address must start from its manifest and stay disabled.");
         Assert(Hotkeys.ActiveFromSettings(null, false)["widgetDetail"] == ""
             && Hotkeys.ActiveFromSettings(new() { ["widgetDetail"] = "Ctrl+Alt+W" }, true)["widgetDetail"] == "Ctrl+Alt+W",
@@ -109,6 +111,8 @@ internal static partial class Program
         Assert(simple.Views.Compact is { Width: 136, Height: 32 }
             && WidgetClient.ImageUri(local, simple, simple.Views.Compact, size, default).Query.StartsWith("?city=1&width=102&"),
             "A bar image may omit its size and keep its own query, and the manifest may start with a BOM.");
+        handler.Manifest = original.Replace("\"anchor\":\"bar\"", "\"anchor\":\"overlay\"");
+        Assert(Manifest().Views.Compact is { X: 57, Y: 128 }, "An overlay without a position must sit above the head, centered on the bar.");
         handler.Manifest = original.Replace("/bar", "http://127.0.0.1:9999/bar");
         Reject(() => Manifest(), "Manifest must not redirect images to another local port.");
         handler.Png[16] = 1;
@@ -143,6 +147,15 @@ internal static partial class Program
         info.BarImage = null;
         PetComposer.ComposeInto(frame, frames, 1, 1, info, cache);
         SamePixels(normal, frame, "Removing the widget must restore the native bar", 2);
+        // 图片、底栏和文字同色时，两种画法只剩边缘可比。
+        info.BarColor = info.BarTextColor = Color.Magenta;
+        using var native = new Bitmap(204, 256, PixelFormat.Format32bppPArgb);
+        PetComposer.ComposeInto(native, frames, 1, 1, info);
+        info.BarImage = image.Bitmap;
+        PetComposer.ComposeInto(frame, frames, 1, 1, info, cache);
+        SamePixels(native, frame, "Opaque widgets must keep the smooth edge of the native bar", 2);
+        info.BarImage = null;
+        info.BarColor = info.BarTextColor = default;
 
         info.Overlays = [new(image.Bitmap, new Rectangle(43, 20, 102, 24))];
         PetComposer.ComposeInto(frame, frames, 1, 1, info, cache);
@@ -156,11 +169,29 @@ internal static partial class Program
         SamePixels(normal, frame, "Removing an overlay must restore the character layer", 2);
 
         var area = new Rectangle(-1920, 0, 1920, 1040);
-        var anchor = new Rectangle(-96, 1000, 90, 30);
-        var detail = new Size(272, 280);
-        Point point = WidgetPopup.Position(area, anchor, detail);
-        Assert(area.Contains(new Rectangle(point, detail)) && point.Y + detail.Height <= anchor.Top,
-            "Details at the bottom of a secondary monitor must open upwards inside its work area.");
+        var body = new Rectangle(24, 120, 202, 211);
+        var overlay = cfg with { Anchor = "overlay", X = 57, Y = 128, Width = 136, Height = 32 };
+        Rectangle Detail(WidgetConfig config, int x, int y, Size size)
+        {
+            var anchor = config.DetailAnchor(1);
+            anchor.Offset(x, y);
+            var pet = body;
+            pet.Offset(x, y);
+            return new Rectangle(WidgetPopup.Position(area, anchor, pet, size, 4), size);
+        }
+        var covered =
+            from config in new[] { cfg, overlay, overlay with { Y = 40 } }
+            from detail in new[] { new Size(202, 80), new Size(272, 280) }
+            from x in Enumerable.Range(area.Left - 24, area.Width - 201)
+            from y in Enumerable.Range(0, 40).Select(i => area.Top - 120 + i * 21)
+            let placed = Detail(config, x, y, detail)
+            where !area.Contains(placed) || placed.IntersectsWith(new Rectangle(x + 24, y + 120, 202, 211))
+            select $"{config.Anchor} {placed} for pet at {x},{y}";
+        Assert(covered.FirstOrDefault() is null, "Details must stay on screen without covering the pet: " + covered.FirstOrDefault());
+        Assert(Detail(cfg, -900, 300, new Size(202, 80)).Location == new Point(-876, 635)
+            && Detail(cfg, -900, 709, new Size(202, 80)).Location == new Point(-876, 745)
+            && Detail(overlay, -900, 300, new Size(202, 80)).Location == new Point(-876, 336),
+            "Details must line up with the bar and open on the nearest side that has room.");
         Console.WriteLine("PASS: local widget protocol, settings, conditional requests, bar cache and popup placement.");
     }
 }

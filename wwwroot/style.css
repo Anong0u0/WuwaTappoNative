@@ -628,7 +628,7 @@ body.panel-maximized #maxBtn .icon-restore { display: block; }
 .widget-row, .widget-sample { padding: 12px; border-radius: 12px; background: var(--cream-4); }
 .widget-row > div, .widget-sample > div { flex: 1; min-width: 0; }
 .widget-row .btn { padding: 0 10px; height: 32px; font-size: 13px; }
-.widget-sample img { max-width: 50%; max-height: 112px; object-fit: contain; }
+.widget-sample img { max-width: 50%; max-height: 112px; border-radius: 8px; object-fit: contain; }
 .widget-grid:not([hidden]) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
 .widget-grid .input, .widget-grid .select { min-width: 0; height: 34px; }
 .widget-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 700; overflow-wrap: anywhere; }
